@@ -1,4 +1,5 @@
 import type { RoomState, RoomTemplateId } from './types.js';
+import { generateAvatarDataUri } from './avatars.js';
 
 export interface TemplateSummary {
   id: RoomTemplateId;
@@ -60,6 +61,7 @@ export function createRoomFromTemplate(
       handle: '@elena.v',
       role: 'host' as const,
       color: '#7c3aed',
+      avatarUrl: generateAvatarDataUri('Dr. Elena Vance', '#7c3aed', 5),
       sticky: 'green' as const,
       online: true,
       activeMode: 'pad' as const,
@@ -74,6 +76,7 @@ export function createRoomFromTemplate(
       handle: '@mchen',
       role: 'tutor-reviewer' as const,
       color: '#0284c7',
+      avatarUrl: generateAvatarDataUri('Marcus Chen', '#0284c7', 2),
       sticky: 'green' as const,
       online: true,
       activeMode: 'tutor' as const,
@@ -88,6 +91,7 @@ export function createRoomFromTemplate(
       handle: '@amara_o',
       role: 'collaborator' as const,
       color: '#059669',
+      avatarUrl: generateAvatarDataUri('Amara Okafor', '#059669', 3),
       sticky: 'yellow' as const,
       stickyNote: 'Checking SQL GROUP BY aggregation error',
       online: true,
@@ -103,6 +107,7 @@ export function createRoomFromTemplate(
       handle: '@soren.l',
       role: 'collaborator' as const,
       color: '#d97706',
+      avatarUrl: generateAvatarDataUri('Soren Lindqvist', '#d97706', 4),
       sticky: 'red' as const,
       stickyNote: 'Need tutor review on array view vs copy mutation',
       online: true,

@@ -9,7 +9,7 @@
   - `pnpm typecheck` (all 5 workspace packages including `apps/mobile` pass)
   - `pnpm test` (6/6 tests pass across `@elearningpad/shared`, `@elearningpad/sdk`, `@elearningpad/server`)
   - Brand & trace audit: 0 third-party product trademarks or external agent references
-- **Screenshots:** `docs/quality/01-home-desktop.png` through `docs/quality/05-people-groups-dnd.png`
+- **Screenshots:** `docs/quality/01-home-desktop.png` through `docs/quality/08-meetings-connectors-video.png`
 
 | Check | Status | Evidence or concrete reason |
 |---|---|---|
@@ -29,7 +29,7 @@
 | Q14 Console errors | PASS | Zero console errors and zero warnings across Home, Pad, Drag-and-Drop Organizer, Voice Hub, Movable PiP Studio, Blackboard, and Tutor Reviewer Cockpit. |
 | Q15 Debug output | PASS | Zero `console.log` statements in client/SDK/shared source. |
 | Q16 Source maps | PASS | `vite.config.ts` sets `build.sourcemap: false`; zero `.map` files in `apps/web/dist/assets/`. |
-| Q17 JavaScript and performance | PASS | Initial gzipped transfer: `index.html` 0.81 kB + CSS 3.27 kB + `vendor.js` 12.30 kB + `index.js` 116.34 kB = **132.7 kB gzipped** (< 250 kB budget); heavy modules lazy-loaded (`BlackboardCanvasView` 4.46 kB, `LabWorkbenchView` 10.38 kB, `PMBoardView` 2.07 kB, `SDKPlaygroundPage` 3.35 kB gzipped). |
+| Q17 JavaScript and performance | PASS | Initial gzipped transfer: `index.html` 0.81 kB + CSS 3.34 kB + `vendor.js` 13.15 kB + `index.js` 121.73 kB = **139.0 kB gzipped** (< 250 kB budget); heavy modules lazy-loaded (`BlackboardCanvasView` 4.45 kB, `ConnectMediaHubView` 5.84 kB, `LabWorkbenchView` 10.40 kB, `PMBoardView` 2.06 kB, `SDKPlaygroundPage` 3.35 kB gzipped). |
 | Q18 Mobile layout | PASS (with note) | Mobile breakpoint (`<= 720px`) verified with zero horizontal overflow, bottom navigation bar, and `>= 44px` coarse-pointer targets; native mobile companion verified via TypeScript `typecheck` (native simulator not booted). |
 | Q19 Consistent spacing | PASS | Unified CSS design tokens (`--space-*`, `--radius-*`, `light-dark()`) verified across light and dark themes. |
-| Q20 Working controls and links | PASS | Exercised drag-and-drop Pad line reorder & CRUD, People/Group drag-and-drop organizer, Tutor Reviewer approvals, Freehand Blackboard chalk drawing, Voice STT/TTS/STS panel, Movable PiP & Recording studio, Code Lab Python/SQL/DevOps execution, and WebRTC signaling. |
+| Q20 Working controls and links | PASS | Exercised Dual Split View (`06-split-view-avatars.png`), persistent Camera/Mic/Screen Record/PiP dock, Private Instructor Teleprompter with role-lock check for learners (`07-tutor-teleprompter.png`), Profile Avatars across Pad/People/Tutor/Header/Chat, Dedicated Meetings/Video/Slack/Teams/Notion/Drive Hub (`08-meetings-connectors-video.png`), drag-and-drop Pad & People groups, Blackboard chalk drawing, Voice STT/TTS/STS, and Code Lab execution. |

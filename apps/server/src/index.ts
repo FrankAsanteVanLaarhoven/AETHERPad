@@ -250,6 +250,83 @@ export async function createServer(options?: { dataDir?: string }) {
     return handleAssistantRequest(body, Boolean(room?.localOnlyAssistant));
   });
 
+  // External Connectors Relay (Slack, Microsoft Teams, Discord, Custom Webhooks)
+  app.post('/api/connectors/webhook', async (req, reply) => {
+    const body = (req.body ?? {}) as { target?: 'slack' | 'teams' | 'custom'; webhookUrl?: string; title?: string; message?: string };
+    const url = (body.webhookUrl ?? '').trim();
+    if (!url || !/^https:\/\/.+/i.test(url)) {
+      return reply.code(400).send({ error: 'INVALID_WEBHOOK', message: 'Provide a valid HTTPS webhook URL.' });
+    }
+    const payload =
+      body.target === 'teams'
+        ? {
+            '@type': 'MessageCard',
+            '@context': 'http://schema.org/extensions',
+            summary: body.title || 'AETHERPad Share',
+            themeColor: '4F46E5',
+            title: body.title || 'AETHERPad Workspace Update',
+            text: body.message || '',
+          }
+        : {
+            text: `*${body.title || 'AETHERPad Share'}*\n${body.message || ''}`,
+          };
+
+    try {
+      const resp = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!resp.ok) {
+        return reply.code(502).send({ error: 'UPSTREAM_ERROR', message: `Webhook returned HTTP ${resp.status}.` });
+      }
+      return { ok: true, status: resp.status, deliveredAt: new Date().toISOString() };
+    } catch {
+      return reply.code(502).send({ error: 'NETWORK_ERROR', message: 'Could not reach the webhook endpoint from this server.' });
+    }
+  });
+
+  // Notion Page Push Relay
+  app.post('/api/connectors/notion', async (req, reply) => {
+    const body = (req.body ?? {}) as { token?: string; parentPageId?: string; title?: string; content?: string };
+    if (!body.token?.trim() || !body.parentPageId?.trim()) {
+      return reply.code(400).send({ error: 'VALIDATION_ERROR', message: 'Notion integration token and Parent Page ID are required.' });
+    }
+    try {
+      const paragraphs = (body.content || '')
+        .split('\n')
+        .filter(Boolean)
+        .slice(0, 40)
+        .map((line) => ({
+          object: 'block',
+          type: 'paragraph',
+          paragraph: { rich_text: [{ type: 'text', text: { content: line.slice(0, 1900) } }] },
+        }));
+      const resp = await fetch('https://api.notion.com/v1/pages', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${body.token.trim()}`,
+          'Content-Type': 'application/json',
+          'Notion-Version': '2022-06-28',
+        },
+        body: JSON.stringify({
+          parent: { page_id: body.parentPageId.trim() },
+          properties: {
+            title: { title: [{ text: { content: body.title || 'AETHERPad Export' } }] },
+          },
+          children: paragraphs,
+        }),
+      });
+      if (!resp.ok) {
+        return reply.code(502).send({ error: 'NOTION_ERROR', message: `Notion API returned HTTP ${resp.status}. Check token permissions and Page ID.` });
+      }
+      const data = (await resp.json()) as { id?: string; url?: string };
+      return { ok: true, pageId: data.id, url: data.url };
+    } catch {
+      return reply.code(502).send({ error: 'NETWORK_ERROR', message: 'Could not reach Notion API from this server.' });
+    }
+  });
+
   app.get('/ws/:slug', { websocket: true }, (socket, req) => {
     const { slug } = req.params as { slug: string };
     const peers = getRoomPeers(slug);

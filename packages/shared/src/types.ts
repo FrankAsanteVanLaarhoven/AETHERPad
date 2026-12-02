@@ -12,6 +12,7 @@ export type WorkspaceMode =
   | 'ide'
   | 'pm'
   | 'tutor'
+  | 'connect'
   | 'split';
 
 export type StickyStatus = 'green' | 'yellow' | 'red' | 'idle';
@@ -34,6 +35,7 @@ export interface Participant {
   handle?: string;
   role: UserRole;
   color: string;
+  avatarUrl?: string;
   sticky: StickyStatus;
   stickyNote?: string;
   online: boolean;
@@ -50,6 +52,7 @@ export interface PadLine {
   authorId: string;
   authorName: string;
   authorColor: string;
+  authorAvatarUrl?: string;
   updatedAt: string;
   lockedBy?: string;
   language?: string;
@@ -64,6 +67,7 @@ export interface AttendanceEntry {
   role: string;
   contact: string;
   color: string;
+  avatarUrl?: string;
   group?: string;
   checkedInAt: string;
 }
@@ -73,6 +77,7 @@ export interface ExerciseResponse {
   authorId: string;
   authorName: string;
   authorColor: string;
+  authorAvatarUrl?: string;
   promptId: string;
   content: string;
   category?: string;
@@ -214,6 +219,7 @@ export interface ChatMessage {
   authorId: string;
   authorName: string;
   authorColor: string;
+  authorAvatarUrl?: string;
   text: string;
   createdAt: string;
   channel: 'main' | 'help' | 'huddle';

@@ -26,6 +26,7 @@ import {
 interface LabWorkbenchViewProps {
   room: RoomState;
   currentUser: Participant;
+  compact?: boolean;
   onUpdateRoom: (updater: (prev: RoomState) => RoomState) => void;
   onAskAssistant: (action: 'socratic-debug' | 'devops-lint', code: string, error?: string) => void;
   onAnnounce: (msg: string) => void;
@@ -34,6 +35,7 @@ interface LabWorkbenchViewProps {
 export default function LabWorkbenchView({
   room,
   currentUser,
+  compact = false,
   onUpdateRoom,
   onAskAssistant,
   onAnnounce,
@@ -257,7 +259,7 @@ export default function LabWorkbenchView({
         </div>
       </div>
 
-      <div className="workbench-grid">
+      <div className={`workbench-grid ${compact ? 'compact' : ''}`}>
         <aside className="workbench-pane" aria-label="Workspace Files">
           <div className="workbench-pane-head">
             <span>Files &amp; Configs</span>

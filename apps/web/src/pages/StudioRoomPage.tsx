@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   AudioLines,
   Bot,
+  Camera,
   Code2,
   Columns2,
   Copy,
@@ -11,6 +12,7 @@ import {
   GraduationCap,
   Kanban,
   MessageSquare,
+  Monitor,
   PanelRight,
   PenTool,
   PictureInPicture2,
@@ -19,13 +21,16 @@ import {
   Settings,
   Share2,
   SunMoon,
-  Users,
+  Upload,
+  Video,
   Wifi,
   WifiOff,
 } from 'lucide-react';
 import {
   AUTHOR_PALETTE,
+  AVATAR_PRESETS,
   createRoomFromTemplate,
+  generateAvatarDataUri,
   ROLE_PERMISSIONS,
   runLocalAssistant,
   type AssistantActionType,
@@ -43,8 +48,10 @@ import { TutorCockpitView } from '../features/tutor/TutorCockpitView';
 import { WebRTCHuddlePanel } from '../features/rtc/WebRTCHuddlePanel';
 import { AssistantPanel } from '../features/ai/AssistantPanel';
 import { VoiceHubPanel } from '../features/voice/VoiceHubPanel';
-import { LiveMediaPiPStudio } from '../features/media/LiveMediaPiPStudio';
+import { LiveMediaPiPStudio, type RecordingClip } from '../features/media/LiveMediaPiPStudio';
 import { ModalDialog } from '../components/ModalDialog';
+import { UserAvatar } from '../components/UserAvatar';
+import { ViewErrorBoundary } from '../components/ViewErrorBoundary';
 import {
   getReadableFontEnabled,
   getStoredColorScheme,
@@ -58,12 +65,15 @@ import { speakText, stopSpeaking, type VoiceCommandAction } from '../lib/speech-
 const BlackboardCanvasView = lazy(() => import('../features/canvas/BlackboardCanvasView'));
 const LabWorkbenchView = lazy(() => import('../features/ide/LabWorkbenchView'));
 const PMBoardView = lazy(() => import('../features/pm/PMBoardView'));
+const ConnectMediaHubView = lazy(() => import('../features/connect/ConnectMediaHubView'));
 
 interface StudioRoomPageProps {
   slug: string;
   onNavigate: (path: string) => void;
   onAnnounce: (msg: string) => void;
 }
+
+type SplitPaneOption = 'pad' | 'ide' | 'canvas' | 'tutor' | 'pm' | 'connect';
 
 export function StudioRoomPage({ slug, onNavigate, onAnnounce }: StudioRoomPageProps) {
   const params = new URLSearchParams(window.location.search);
@@ -76,9 +86,13 @@ export function StudioRoomPage({ slug, onNavigate, onAnnounce }: StudioRoomPageP
   const [errorMsg, setErrorMsg] = useState('');
   const [connStatus, setConnStatus] = useState<'connecting' | 'connected' | 'offline'>('connecting');
   const [mode, setMode] = useState<WorkspaceMode>(initialMode);
+  const [splitLeft, setSplitLeft] = useState<SplitPaneOption>('pad');
+  const [splitRight, setSplitRight] = useState<SplitPaneOption>('ide');
   const [railOpen, setRailOpen] = useState(!isEmbed);
   const [railTab, setRailTab] = useState<'voice' | 'assist' | 'rtc' | 'chat'>('voice');
   const [pipOpen, setPipOpen] = useState(false);
+  const [pipInitialAction, setPipInitialAction] = useState<'camera' | 'screen' | null>(null);
+  const [recordings, setRecordings] = useState<RecordingClip[]>([]);
 
   const [reactToSpeech, setReactToSpeech] = useState(false);
   const [speechToSpeech, setSpeechToSpeech] = useState(true);
@@ -108,6 +122,7 @@ export function StudioRoomPage({ slug, onNavigate, onAnnounce }: StudioRoomPageP
     institution: 'AETHERPad Studio',
     role: initialRole,
     color: AUTHOR_PALETTE[1],
+    avatarUrl: generateAvatarDataUri('Alex Rivera', AUTHOR_PALETTE[1], 1),
     sticky: 'green',
     online: true,
     joinedAt: new Date().toISOString(),
@@ -125,6 +140,11 @@ export function StudioRoomPage({ slug, onNavigate, onAnnounce }: StudioRoomPageP
     },
     [onAnnounce, reactToSpeech, speechRate]
   );
+
+  const openPiPWithAction = useCallback((action?: 'camera' | 'screen') => {
+    setPipOpen(true);
+    if (action) setPipInitialAction(action);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -299,6 +319,7 @@ export function StudioRoomPage({ slug, onNavigate, onAnnounce }: StudioRoomPageP
           authorId: currentUser.id,
           authorName: currentUser.name,
           authorColor: currentUser.color,
+          authorAvatarUrl: currentUser.avatarUrl,
           updatedAt: new Date().toISOString(),
         },
       ],
@@ -346,6 +367,24 @@ export function StudioRoomPage({ slug, onNavigate, onAnnounce }: StudioRoomPageP
     handleDictateToPad(rawTranscript);
   };
 
+  const handleProfilePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        const nextAvatar = reader.result;
+        setCurrentUser((u) => ({ ...u, avatarUrl: nextAvatar }));
+        updateRoom((prev) => ({
+          ...prev,
+          participants: prev.participants.map((p) => (p.id === currentUser.id ? { ...p, avatarUrl: nextAvatar } : p)),
+        }));
+        announceWithSpeech('Updated profile photo.');
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
   const openInviteDialog = async (roleOverride?: UserRole) => {
     const targetRole = roleOverride ?? inviteRole;
     setInviteOpen(true);
@@ -387,6 +426,7 @@ export function StudioRoomPage({ slug, onNavigate, onAnnounce }: StudioRoomPageP
           authorId: currentUser.id,
           authorName: currentUser.name,
           authorColor: currentUser.color,
+          authorAvatarUrl: currentUser.avatarUrl,
           text,
           createdAt: new Date().toISOString(),
           channel: 'main',
@@ -414,6 +454,88 @@ export function StudioRoomPage({ slug, onNavigate, onAnnounce }: StudioRoomPageP
     ? `${window.location.origin}/room/${encodeURIComponent(slug)}?role=${activeInvite.role}&code=${activeInvite.joinCode}`
     : `${window.location.origin}/room/${encodeURIComponent(slug)}`;
 
+  const renderWorkspacePane = (pane: SplitPaneOption, compact = false) => {
+    if (pane === 'pad') {
+      return (
+        <PadView
+          room={room}
+          currentUser={currentUser}
+          highlightedLine={highlightedLine}
+          speechRate={speechRate}
+          onUpdateRoom={updateRoom}
+          onSelectLine={(lineNum) => {
+            setHighlightedLine(lineNum);
+            window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#L${lineNum}`);
+            navigator.clipboard?.writeText(window.location.href).catch(() => undefined);
+            announceWithSpeech(`Copied deep link #L${lineNum}.`);
+          }}
+          onTriggerAssistant={(action) => void handleTriggerAssistant(action)}
+          onAnnounce={announceWithSpeech}
+        />
+      );
+    }
+    if (pane === 'canvas') {
+      return (
+        <BlackboardCanvasView
+          room={room}
+          currentUser={currentUser}
+          onUpdateRoom={updateRoom}
+          onAnnounce={announceWithSpeech}
+        />
+      );
+    }
+    if (pane === 'ide') {
+      return (
+        <LabWorkbenchView
+          room={room}
+          currentUser={currentUser}
+          compact={compact}
+          onUpdateRoom={updateRoom}
+          onAskAssistant={(action, code, err) => void handleTriggerAssistant(action, code, err)}
+          onAnnounce={announceWithSpeech}
+        />
+      );
+    }
+    if (pane === 'pm') {
+      return (
+        <PMBoardView
+          room={room}
+          currentUser={currentUser}
+          onUpdateRoom={updateRoom}
+          onJumpToLine={(line) => {
+            setHighlightedLine(line);
+            setMode('pad');
+          }}
+          onTriggerAssistant={(action) => void handleTriggerAssistant(action)}
+          onAnnounce={announceWithSpeech}
+        />
+      );
+    }
+    if (pane === 'tutor') {
+      return (
+        <TutorCockpitView
+          room={room}
+          currentUser={currentUser}
+          speechRate={speechRate}
+          onUpdateRoom={updateRoom}
+          onSetSticky={handleSetSticky}
+          onTriggerAssistant={(action) => void handleTriggerAssistant(action)}
+          onAnnounce={announceWithSpeech}
+        />
+      );
+    }
+    return (
+      <ConnectMediaHubView
+        room={room}
+        currentUser={currentUser}
+        recordings={recordings}
+        onOpenPiP={openPiPWithAction}
+        onUpdateRoom={updateRoom}
+        onAnnounce={announceWithSpeech}
+      />
+    );
+  };
+
   return (
     <div className="studio-shell">
       <header className="studio-header">
@@ -425,7 +547,7 @@ export function StudioRoomPage({ slug, onNavigate, onAnnounce }: StudioRoomPageP
           )}
           <img src="/favicon.svg" alt="" width={26} height={26} />
           <div style={{ minWidth: 0 }}>
-            <h1 style={{ margin: 0, fontSize: '0.98rem', fontWeight: 800, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 260 }}>
+            <h1 style={{ margin: 0, fontSize: '0.98rem', fontWeight: 800, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 230 }}>
               {room.title}
             </h1>
             <div style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: '0.73rem', color: 'var(--text-muted)' }}>
@@ -445,35 +567,47 @@ export function StudioRoomPage({ slug, onNavigate, onAnnounce }: StudioRoomPageP
               { id: 'canvas', label: 'Blackboard', icon: PenTool },
               { id: 'ide', label: 'Code Lab', icon: Code2 },
               { id: 'pm', label: 'PM Board', icon: Kanban },
-              { id: 'tutor', label: 'Tutor & Review', icon: GraduationCap },
+              { id: 'tutor', label: 'Tutor & Prompter', icon: GraduationCap },
+              { id: 'connect', label: 'Meetings & Share', icon: Video },
               { id: 'split', label: 'Split', icon: Columns2 },
             ] as const
           ).map(({ id, label, icon: Icon }) => (
-            <button key={id} type="button" role="tab" className="tab-btn" aria-selected={mode === id} onClick={() => setMode(id)}>
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              className="tab-btn"
+              aria-selected={mode === id}
+              onClick={() => {
+                setMode(id);
+                if (id === 'split') setRailOpen(false);
+              }}
+            >
               <Icon size={14} aria-hidden="true" /> {label}
             </button>
           ))}
         </nav>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <button
-            type="button"
-            className={`btn btn-sm ${pipOpen ? 'btn-primary' : ''}`}
-            aria-pressed={pipOpen}
-            onClick={() => setPipOpen((v) => !v)}
-          >
-            <PictureInPicture2 size={14} aria-hidden="true" /> PiP &amp; Record
-          </button>
-          <span className="badge" title="Participants in room">
-            <Users size={12} aria-hidden="true" /> {room.participants.length}
-          </span>
+          {/* Live Participant Profile Avatar Stack */}
+          <div style={{ display: 'inline-flex', alignItems: 'center', marginRight: 2 }} title={`${room.participants.length} participants in room`}>
+            {room.participants.slice(0, 4).map((p, i) => (
+              <span key={p.id} style={{ marginLeft: i === 0 ? 0 : -8 }}>
+                <UserAvatar name={p.name} color={p.color} avatarUrl={p.avatarUrl} size={26} online={p.online} sticky={p.sticky} />
+              </span>
+            ))}
+            {room.participants.length > 4 && (
+              <span className="badge" style={{ marginLeft: 4 }}>+{room.participants.length - 4}</span>
+            )}
+          </div>
+
           <button type="button" className="btn btn-primary btn-sm" onClick={() => void openInviteDialog()}>
             <Share2 size={14} aria-hidden="true" /> Invite &amp; QR
           </button>
           <button type="button" className="btn btn-icon btn-sm" onClick={() => setSchemePref(toggleQuickColorScheme())} aria-label="Toggle light and dark color scheme">
             <SunMoon size={15} aria-hidden="true" />
           </button>
-          <button type="button" className="btn btn-icon btn-sm" onClick={() => setSettingsOpen(true)} aria-label="Open profile, role and accessibility settings">
+          <button type="button" className="btn btn-icon btn-sm" onClick={() => setSettingsOpen(true)} aria-label="Open profile photo, role and accessibility settings">
             <Settings size={15} aria-hidden="true" />
           </button>
           <button type="button" className={`btn btn-icon btn-sm ${railOpen ? 'btn-primary' : ''}`} aria-pressed={railOpen} onClick={() => setRailOpen((v) => !v)} aria-label="Toggle Voice, Assistant, WebRTC and Chat sidebar">
@@ -482,9 +616,25 @@ export function StudioRoomPage({ slug, onNavigate, onAnnounce }: StudioRoomPageP
         </div>
       </header>
 
-      <div className="tutor-strip" role="region" aria-label="Live Tutor Pacing Bar">
+      {/* Persistent Live Presentation, Camera, Screen Recording & Pacing Dock */}
+      <div className="tutor-strip" role="region" aria-label="Live Presentation, Recording and Pacing Bar">
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-          <span style={{ fontWeight: 700, fontSize: '0.78rem', color: 'var(--text-muted)' }}>Pacing Flag:</span>
+          <button type="button" className={`btn btn-sm ${pipOpen ? 'btn-primary' : ''}`} onClick={() => setPipOpen((v) => !v)}>
+            <PictureInPicture2 size={14} aria-hidden="true" /> {pipOpen ? 'Hide PiP Studio' : 'Movable PiP'}
+          </button>
+          <button type="button" className="btn btn-sm" onClick={() => openPiPWithAction('camera')}>
+            <Camera size={14} aria-hidden="true" /> Camera &amp; Mic
+          </button>
+          <button type="button" className="btn btn-sm" onClick={() => openPiPWithAction('screen')}>
+            <Monitor size={14} aria-hidden="true" /> Screen Record
+          </button>
+          <button type="button" className="btn btn-sm" onClick={() => setMode('connect')}>
+            <Video size={14} aria-hidden="true" /> Zoom / Teams / Share
+          </button>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          <span style={{ fontWeight: 700, fontSize: '0.78rem', color: 'var(--text-muted)' }}>Pacing:</span>
           <button type="button" className={`btn btn-sm ${currentUser.sticky === 'green' ? 'btn-primary' : ''}`} onClick={() => handleSetSticky('green')}>
             Green ({greenCount})
           </button>
@@ -494,13 +644,10 @@ export function StudioRoomPage({ slug, onNavigate, onAnnounce }: StudioRoomPageP
           <button type="button" className={`btn btn-sm ${currentUser.sticky === 'red' ? 'btn-primary' : ''}`} onClick={() => handleSetSticky('red', 'Need Tutor Reviewer support')}>
             Red ({redCount})
           </button>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           {errorMsg && <span className="badge badge-yellow">{errorMsg}</span>}
           <span className="badge">Role: {ROLE_PERMISSIONS[currentUser.role].label}</span>
           <span className="badge mono">
-            Timer: {String(Math.floor(room.timer.remainingSec / 60)).padStart(2, '0')}:
+            {String(Math.floor(room.timer.remainingSec / 60)).padStart(2, '0')}:
             {String(room.timer.remainingSec % 60).padStart(2, '0')}
           </span>
         </div>
@@ -508,99 +655,65 @@ export function StudioRoomPage({ slug, onNavigate, onAnnounce }: StudioRoomPageP
 
       <div className={`studio-body ${railOpen ? '' : 'no-rail'}`}>
         <main id="main-content" className="studio-main">
-          <Suspense
-            fallback={
-              <div style={{ padding: 32, textAlign: 'center' }}>
-                <p>Loading workspace module…</p>
-                <progress aria-label="Loading workspace module" />
-              </div>
-            }
-          >
-            {mode === 'pad' && (
-              <PadView
-                room={room}
-                currentUser={currentUser}
-                highlightedLine={highlightedLine}
-                speechRate={speechRate}
-                onUpdateRoom={updateRoom}
-                onSelectLine={(lineNum) => {
-                  setHighlightedLine(lineNum);
-                  window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#L${lineNum}`);
-                  navigator.clipboard?.writeText(window.location.href).catch(() => undefined);
-                  announceWithSpeech(`Copied deep link #L${lineNum}.`);
-                }}
-                onTriggerAssistant={(action) => void handleTriggerAssistant(action)}
-                onAnnounce={announceWithSpeech}
-              />
-            )}
+          <ViewErrorBoundary fallbackTitle="Workspace view encountered a rendering error">
+            <Suspense
+              fallback={
+                <div style={{ padding: 32, textAlign: 'center' }}>
+                  <p>Loading workspace module…</p>
+                  <progress aria-label="Loading workspace module" />
+                </div>
+              }
+            >
+              {mode !== 'split' ? (
+                renderWorkspacePane(mode, false)
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <div className="card" style={{ padding: '10px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+                    <strong style={{ fontSize: '0.9rem' }}>
+                      <Columns2 size={15} aria-hidden="true" style={{ verticalAlign: '-2px', marginRight: 6, color: 'var(--accent)' }} />
+                      Dual Split Workspace
+                    </strong>
+                    <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.8rem', fontWeight: 600 }}>
+                        Left Pane:
+                        <select className="select" style={{ width: 150, padding: '4px 8px' }} value={splitLeft} onChange={(e) => setSplitLeft(e.target.value as SplitPaneOption)}>
+                          <option value="pad">Collaborative Pad</option>
+                          <option value="canvas">Blackboard</option>
+                          <option value="tutor">Tutor &amp; Prompter</option>
+                          <option value="ide">Code Lab</option>
+                          <option value="connect">Meetings &amp; Share</option>
+                        </select>
+                      </label>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.8rem', fontWeight: 600 }}>
+                        Right Pane:
+                        <select className="select" style={{ width: 150, padding: '4px 8px' }} value={splitRight} onChange={(e) => setSplitRight(e.target.value as SplitPaneOption)}>
+                          <option value="ide">Code Lab</option>
+                          <option value="canvas">Blackboard</option>
+                          <option value="tutor">Tutor &amp; Prompter</option>
+                          <option value="connect">Meetings &amp; Share</option>
+                          <option value="pm">PM Board</option>
+                          <option value="pad">Collaborative Pad</option>
+                        </select>
+                      </label>
+                    </div>
+                  </div>
 
-            {mode === 'canvas' && (
-              <BlackboardCanvasView
-                room={room}
-                currentUser={currentUser}
-                onUpdateRoom={updateRoom}
-                onAnnounce={announceWithSpeech}
-              />
-            )}
-
-            {mode === 'ide' && (
-              <LabWorkbenchView
-                room={room}
-                currentUser={currentUser}
-                onUpdateRoom={updateRoom}
-                onAskAssistant={(action, code, err) => void handleTriggerAssistant(action, code, err)}
-                onAnnounce={announceWithSpeech}
-              />
-            )}
-
-            {mode === 'pm' && (
-              <PMBoardView
-                room={room}
-                currentUser={currentUser}
-                onUpdateRoom={updateRoom}
-                onJumpToLine={(line) => {
-                  setHighlightedLine(line);
-                  setMode('pad');
-                }}
-                onTriggerAssistant={(action) => void handleTriggerAssistant(action)}
-                onAnnounce={announceWithSpeech}
-              />
-            )}
-
-            {mode === 'tutor' && (
-              <TutorCockpitView
-                room={room}
-                currentUser={currentUser}
-                speechRate={speechRate}
-                onUpdateRoom={updateRoom}
-                onSetSticky={handleSetSticky}
-                onTriggerAssistant={(action) => void handleTriggerAssistant(action)}
-                onAnnounce={announceWithSpeech}
-              />
-            )}
-
-            {mode === 'split' && (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))', gap: 16 }}>
-                <PadView
-                  room={room}
-                  currentUser={currentUser}
-                  highlightedLine={highlightedLine}
-                  speechRate={speechRate}
-                  onUpdateRoom={updateRoom}
-                  onSelectLine={(lineNum) => setHighlightedLine(lineNum)}
-                  onTriggerAssistant={(action) => void handleTriggerAssistant(action)}
-                  onAnnounce={announceWithSpeech}
-                />
-                <LabWorkbenchView
-                  room={room}
-                  currentUser={currentUser}
-                  onUpdateRoom={updateRoom}
-                  onAskAssistant={(action, code, err) => void handleTriggerAssistant(action, code, err)}
-                  onAnnounce={announceWithSpeech}
-                />
-              </div>
-            )}
-          </Suspense>
+                  <div className="split-layout-grid">
+                    <div className="split-pane-box">
+                      <ViewErrorBoundary fallbackTitle="Left split pane error">
+                        {renderWorkspacePane(splitLeft, true)}
+                      </ViewErrorBoundary>
+                    </div>
+                    <div className="split-pane-box">
+                      <ViewErrorBoundary fallbackTitle="Right split pane error">
+                        {renderWorkspacePane(splitRight, true)}
+                      </ViewErrorBoundary>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </Suspense>
+          </ViewErrorBoundary>
         </main>
 
         {railOpen && (
@@ -665,8 +778,11 @@ export function StudioRoomPage({ slug, onNavigate, onAnnounce }: StudioRoomPageP
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flex: 1 }}>
                     {room.chat.map((m) => (
                       <div key={m.id} style={{ padding: '8px 10px', borderRadius: 9, background: 'var(--surface-2)', borderLeft: `3px solid ${m.authorColor}`, fontSize: '0.84rem' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 2 }}>
-                          <strong>{m.authorName}</strong>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                            <UserAvatar name={m.authorName} color={m.authorColor} avatarUrl={m.authorAvatarUrl} size={20} />
+                            <strong>{m.authorName}</strong>
+                          </span>
                           <span className="badge" style={{ fontSize: '0.68rem' }}>{m.channel}</span>
                         </div>
                         <p style={{ margin: 0 }}>{m.text}</p>
@@ -691,6 +807,9 @@ export function StudioRoomPage({ slug, onNavigate, onAnnounce }: StudioRoomPageP
       <LiveMediaPiPStudio
         open={pipOpen}
         roomSlug={room.slug}
+        initialAction={pipInitialAction}
+        onClearInitialAction={() => setPipInitialAction(null)}
+        onRecordingSaved={(clip) => setRecordings((prev) => [clip, ...prev])}
         onClose={() => setPipOpen(false)}
         onAnnounce={announceWithSpeech}
       />
@@ -702,7 +821,7 @@ export function StudioRoomPage({ slug, onNavigate, onAnnounce }: StudioRoomPageP
             { id: 'canvas', label: 'Board', icon: PenTool },
             { id: 'ide', label: 'Lab', icon: Code2 },
             { id: 'tutor', label: 'Tutor', icon: GraduationCap },
-            { id: 'pm', label: 'PM', icon: Kanban },
+            { id: 'connect', label: 'Meet', icon: Video },
           ] as const
         ).map(({ id, label, icon: Icon }) => (
           <button key={id} type="button" aria-selected={mode === id} onClick={() => setMode(id)}>
@@ -727,8 +846,8 @@ export function StudioRoomPage({ slug, onNavigate, onAnnounce }: StudioRoomPageP
               }}
             >
               <option value="collaborator">Learner / Collaborator (Edit &amp; Run Code)</option>
-              <option value="tutor-reviewer">Tutor Reviewer (Review &amp; Approve Submissions)</option>
-              <option value="ta">Co-Instructor / TA (Moderate &amp; Lock Lines)</option>
+              <option value="tutor-reviewer">Tutor Reviewer (Review &amp; Private Teleprompter)</option>
+              <option value="ta">Co-Instructor / TA (Moderate &amp; Private Teleprompter)</option>
               <option value="reviewer">Reviewer (Comment &amp; Run Code)</option>
               <option value="observer">Observer (Read-Only)</option>
             </select>
@@ -765,8 +884,32 @@ export function StudioRoomPage({ slug, onNavigate, onAnnounce }: StudioRoomPageP
         </div>
       </ModalDialog>
 
-      <ModalDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} title="Profile, Role, Theme & Accessibility">
+      <ModalDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} title="Profile Photo, Role, Theme & Accessibility">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {/* Profile Photo Upload + Presets */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
+            <UserAvatar name={currentUser.name} color={currentUser.color} avatarUrl={currentUser.avatarUrl} size={58} online />
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <label className="btn btn-sm btn-primary" style={{ cursor: 'pointer', alignSelf: 'flex-start' }}>
+                <Upload size={14} aria-hidden="true" /> Upload Profile Photo
+                <input type="file" accept="image/*" onChange={handleProfilePhotoUpload} className="visually-hidden" />
+              </label>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {AVATAR_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => setCurrentUser((u) => ({ ...u, avatarUrl: preset.url }))}
+                    aria-label={`Choose ${preset.label} avatar`}
+                    style={{ border: '1px solid var(--border)', borderRadius: '50%', padding: 0, background: 'transparent', cursor: 'pointer' }}
+                  >
+                    <img src={preset.url} alt="" width={28} height={28} style={{ borderRadius: '50%', display: 'block' }} />
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
             <div>
               <label htmlFor="prof-name" style={{ fontSize: '0.8rem', fontWeight: 700 }}>Display Name</label>
@@ -780,10 +923,10 @@ export function StudioRoomPage({ slug, onNavigate, onAnnounce }: StudioRoomPageP
                 value={currentUser.role}
                 onChange={(e) => setCurrentUser((u) => ({ ...u, role: e.target.value as UserRole }))}
               >
-                <option value="host">Host / Instructor</option>
-                <option value="tutor-reviewer">Tutor Reviewer</option>
-                <option value="ta">Co-Instructor / TA</option>
-                <option value="collaborator">Learner / Collaborator</option>
+                <option value="host">Host / Instructor (Teleprompter Unlocked)</option>
+                <option value="tutor-reviewer">Tutor Reviewer (Teleprompter Unlocked)</option>
+                <option value="ta">Co-Instructor / TA (Teleprompter Unlocked)</option>
+                <option value="collaborator">Learner / Collaborator (Teleprompter Hidden)</option>
                 <option value="reviewer">Reviewer (Comment)</option>
                 <option value="observer">Observer (Read-Only)</option>
               </select>

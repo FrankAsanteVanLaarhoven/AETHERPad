@@ -16,6 +16,8 @@ import {
 } from 'lucide-react';
 import { ROLE_PERMISSIONS, type Participant, type ReviewStatus, type RoomState, type StickyStatus } from '@elearningpad/shared';
 import { speakText } from '../../lib/speech-engine';
+import { UserAvatar } from '../../components/UserAvatar';
+import { TutorTeleprompter } from './TutorTeleprompter';
 
 interface TutorCockpitViewProps {
   room: RoomState;
@@ -199,6 +201,15 @@ export function TutorCockpitView({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)', maxWidth: 1080, margin: '0 auto' }}>
+      {/* Private Instructor Teleprompter + Live Student Monitor (Hidden from Learners) */}
+      <TutorTeleprompter
+        roomSlug={room.slug}
+        currentUser={currentUser}
+        participants={room.participants}
+        speechRate={speechRate}
+        onAnnounce={onAnnounce}
+      />
+
       {/* Top Row: Pacing Flags + Synchronized Timer */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 'var(--space-4)' }}>
         <section className="card" style={{ padding: 'var(--space-4)' }}>
@@ -246,12 +257,15 @@ export function TutorCockpitView({
                     key={p.id}
                     style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, padding: '6px 10px', borderRadius: 8, background: 'var(--surface-2)' }}
                   >
-                    <div>
-                      <span className={`badge ${p.sticky === 'red' ? 'badge-red' : 'badge-yellow'}`} style={{ marginRight: 6 }}>
-                        {p.sticky.toUpperCase()}
-                      </span>
-                      <strong style={{ fontSize: '0.86rem' }}>{p.name}</strong>
-                      {p.stickyNote && <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>{p.stickyNote}</div>}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <UserAvatar name={p.name} color={p.color} avatarUrl={p.avatarUrl} size={26} online={p.online} sticky={p.sticky} />
+                      <div>
+                        <span className={`badge ${p.sticky === 'red' ? 'badge-red' : 'badge-yellow'}`} style={{ marginRight: 6 }}>
+                          {p.sticky.toUpperCase()}
+                        </span>
+                        <strong style={{ fontSize: '0.86rem' }}>{p.name}</strong>
+                        {p.stickyNote && <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>{p.stickyNote}</div>}
+                      </div>
                     </div>
                     <button
                       type="button"

@@ -563,6 +563,31 @@ dialog::backdrop {
   min-height: 620px;
 }
 
+.workbench-grid.compact {
+  grid-template-columns: 1fr;
+  min-height: 460px;
+}
+
+.split-layout-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+  width: 100%;
+}
+
+.split-pane-box {
+  min-width: 0;
+  width: 100%;
+  overflow-x: auto;
+}
+
+@media (max-width: 980px) {
+  .split-layout-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .workbench-pane {
   background: var(--surface);
   border: 1px solid var(--border);

@@ -38,6 +38,7 @@ import {
   type RoomState,
 } from '@elearningpad/shared';
 import { speakText } from '../../lib/speech-engine';
+import { UserAvatar } from '../../components/UserAvatar';
 
 interface PadViewProps {
   room: RoomState;
@@ -507,9 +508,9 @@ export function PadView({
         <div className="line-meta-col" style={{ display: 'flex', alignItems: 'center', gap: 3, paddingTop: 4, flexWrap: 'wrap' }}>
           <span
             className="badge"
-            style={{ borderColor: hexToRgba(line.authorColor, 0.45), color: 'var(--text)', fontSize: '0.7rem' }}
+            style={{ borderColor: hexToRgba(line.authorColor, 0.45), color: 'var(--text)', fontSize: '0.7rem', paddingLeft: 3 }}
           >
-            <span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: '50%', background: line.authorColor }} />
+            <UserAvatar name={line.authorName} color={line.authorColor} avatarUrl={line.authorAvatarUrl} size={18} />
             {line.authorName.split(' ')[0]}
           </span>
           {!showTimeSlider && canEdit && (
@@ -868,8 +869,9 @@ export function PadView({
                       }}
                     >
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4 }}>
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontWeight: 700, fontSize: '0.82rem' }}>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: '0.82rem' }}>
                           <GripVertical size={12} aria-hidden="true" style={{ opacity: 0.6 }} />
+                          <UserAvatar name={person.name} color={person.color} avatarUrl={person.avatarUrl} size={22} />
                           {person.name}
                         </span>
                         <div style={{ display: 'flex', gap: 2 }}>
@@ -953,8 +955,13 @@ export function PadView({
                   }}
                 >
                   <div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6, marginBottom: 4, flexWrap: 'wrap' }}>
-                      <strong style={{ fontSize: '0.84rem' }}>{ex.anonymous ? 'Anonymous Learner' : resp.authorName}</strong>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6, marginBottom: 4, flexWrap: 'wrap', alignItems: 'center' }}>
+                      <strong style={{ fontSize: '0.84rem', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        {!ex.anonymous && (
+                          <UserAvatar name={resp.authorName} color={resp.authorColor} avatarUrl={resp.authorAvatarUrl} size={20} />
+                        )}
+                        {ex.anonymous ? 'Anonymous Learner' : resp.authorName}
+                      </strong>
                       <div style={{ display: 'flex', gap: 4 }}>
                         {resp.category && <span className="badge">{resp.category}</span>}
                         <span className={`badge ${reviewBadgeClass}`}>

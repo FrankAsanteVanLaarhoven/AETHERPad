@@ -1,4 +1,4 @@
-const CACHE_NAME = 'elearningpad-pwa-v1';
+const CACHE_NAME = 'aetherpad-pwa-v2';
 const APP_SHELL = ['/', '/favicon.svg', '/manifest.webmanifest', '/og-card.svg'];
 
 self.addEventListener('install', (event) => {
@@ -31,6 +31,14 @@ self.addEventListener('fetch', (event) => {
         }
         return response;
       })
-      .catch(() => caches.match(event.request).then((cached) => cached || caches.match('/')))
+      .catch(async () => {
+        const cached = await caches.match(event.request);
+        if (cached) return cached;
+        if (event.request.mode === 'navigate') {
+          const fallback = await caches.match('/');
+          if (fallback) return fallback;
+        }
+        return new Response('Offline', { status: 503 });
+      })
   );
 });

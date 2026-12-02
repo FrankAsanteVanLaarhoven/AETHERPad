@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   ArrowLeft,
@@ -62,10 +62,10 @@ import {
 } from '../lib/theme';
 import { speakText, stopSpeaking, type VoiceCommandAction } from '../lib/speech-engine';
 
-const BlackboardCanvasView = lazy(() => import('../features/canvas/BlackboardCanvasView'));
-const LabWorkbenchView = lazy(() => import('../features/ide/LabWorkbenchView'));
-const PMBoardView = lazy(() => import('../features/pm/PMBoardView'));
-const ConnectMediaHubView = lazy(() => import('../features/connect/ConnectMediaHubView'));
+import BlackboardCanvasView from '../features/canvas/BlackboardCanvasView';
+import LabWorkbenchView from '../features/ide/LabWorkbenchView';
+import PMBoardView from '../features/pm/PMBoardView';
+import ConnectMediaHubView from '../features/connect/ConnectMediaHubView';
 
 interface StudioRoomPageProps {
   slug: string;
@@ -656,14 +656,6 @@ export function StudioRoomPage({ slug, onNavigate, onAnnounce }: StudioRoomPageP
       <div className={`studio-body ${railOpen ? '' : 'no-rail'}`}>
         <main id="main-content" className="studio-main">
           <ViewErrorBoundary fallbackTitle="Workspace view encountered a rendering error">
-            <Suspense
-              fallback={
-                <div style={{ padding: 32, textAlign: 'center' }}>
-                  <p>Loading workspace module…</p>
-                  <progress aria-label="Loading workspace module" />
-                </div>
-              }
-            >
               {mode !== 'split' ? (
                 renderWorkspacePane(mode, false)
               ) : (
@@ -712,7 +704,6 @@ export function StudioRoomPage({ slug, onNavigate, onAnnounce }: StudioRoomPageP
                   </div>
                 </div>
               )}
-            </Suspense>
           </ViewErrorBoundary>
         </main>
 

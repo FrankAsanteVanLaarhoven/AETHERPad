@@ -1,20 +1,35 @@
 {
   "expo": {
-    "name": "E-learningPad Mobile",
-    "slug": "e-learning-pad-mobile",
+    "name": "AETHERPad Native",
+    "slug": "aetherpad-native",
     "version": "1.0.0",
-    "scheme": "elearningpad",
+    "scheme": "aetherpad",
     "orientation": "default",
     "userInterfaceStyle": "automatic",
+    "extra": {
+      "supportsRTL": true,
+      "supportedLanguagesCount": 30
+    },
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "org.elearningpad.mobile"
+      "bundleIdentifier": "org.aetherpad.mobile",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Used for live presentations, PiP camera streams, and tutor video.",
+        "NSMicrophoneUsageDescription": "Used for WebRTC audio huddles, voice activation, and speech-to-text dictation.",
+        "NSSpeechRecognitionUsageDescription": "Used for hands-free voice commands and accessibility dictation.",
+        "NSPhotoLibraryUsageDescription": "Used to upload profile photos and share media."
+      }
     },
     "android": {
-      "package": "org.elearningpad.mobile",
+      "package": "org.aetherpad.mobile",
       "adaptiveIcon": {
         "backgroundColor": "#4f46e5"
-      }
+      },
+      "permissions": [
+        "CAMERA",
+        "RECORD_AUDIO",
+        "MODIFY_AUDIO_SETTINGS"
+      ]
     }
   }
 }

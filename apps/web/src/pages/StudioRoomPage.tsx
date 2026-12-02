@@ -9,6 +9,7 @@ import {
   Columns2,
   Copy,
   FileText,
+  Globe,
   GraduationCap,
   Kanban,
   MessageSquare,
@@ -31,8 +32,11 @@ import {
   AVATAR_PRESETS,
   createRoomFromTemplate,
   generateAvatarDataUri,
+  getLanguageMeta,
   ROLE_PERMISSIONS,
   runLocalAssistant,
+  SUPPORTED_LANGUAGES,
+  t,
   type AssistantActionType,
   type AssistantResponse,
   type InviteRecord,
@@ -48,6 +52,7 @@ import { TutorCockpitView } from '../features/tutor/TutorCockpitView';
 import { WebRTCHuddlePanel } from '../features/rtc/WebRTCHuddlePanel';
 import { AssistantPanel } from '../features/ai/AssistantPanel';
 import { VoiceHubPanel } from '../features/voice/VoiceHubPanel';
+import { GlobalLocaleWorldClockPanel } from '../features/i18n/GlobalLocaleWorldClockPanel';
 import { LiveMediaPiPStudio, type RecordingClip } from '../features/media/LiveMediaPiPStudio';
 import { ModalDialog } from '../components/ModalDialog';
 import { UserAvatar } from '../components/UserAvatar';
@@ -89,7 +94,15 @@ export function StudioRoomPage({ slug, onNavigate, onAnnounce }: StudioRoomPageP
   const [splitLeft, setSplitLeft] = useState<SplitPaneOption>('pad');
   const [splitRight, setSplitRight] = useState<SplitPaneOption>('ide');
   const [railOpen, setRailOpen] = useState(!isEmbed);
-  const [railTab, setRailTab] = useState<'voice' | 'assist' | 'rtc' | 'chat'>('voice');
+  const [railTab, setRailTab] = useState<'voice' | 'assist' | 'global' | 'rtc' | 'chat'>('global');
+  const [uiLang, setUiLang] = useState<string>(() => {
+    try {
+      return localStorage.getItem('aetherpad-ui-lang') || 'en';
+    } catch {
+      return 'en';
+    }
+  });
+  const [utcNow, setUtcNow] = useState<string>(() => new Date().toISOString().slice(11, 16));
   const [pipOpen, setPipOpen] = useState(false);
   const [pipInitialAction, setPipInitialAction] = useState<'camera' | 'screen' | null>(null);
   const [recordings, setRecordings] = useState<RecordingClip[]>([]);
@@ -130,15 +143,43 @@ export function StudioRoomPage({ slug, onNavigate, onAnnounce }: StudioRoomPageP
 
   const client = useMemo(() => createElearningPadClient({ serverUrl: window.location.origin }), []);
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const uiLangMeta = getLanguageMeta(uiLang);
+
+  const handleChangeUiLang = useCallback(
+    (code: string) => {
+      const meta = getLanguageMeta(code);
+      setUiLang(meta.code);
+      try {
+        localStorage.setItem('aetherpad-ui-lang', meta.code);
+      } catch {
+        // Ignore storage errors
+      }
+      onAnnounce(`Interface language switched to ${meta.name} (${meta.dir.toUpperCase()}).`);
+    },
+    [onAnnounce]
+  );
+
+  useEffect(() => {
+    document.documentElement.lang = uiLangMeta.bcp47;
+    document.documentElement.dir = uiLangMeta.dir;
+    return () => {
+      document.documentElement.dir = 'ltr';
+    };
+  }, [uiLangMeta.bcp47, uiLangMeta.dir]);
+
+  useEffect(() => {
+    const id = setInterval(() => setUtcNow(new Date().toISOString().slice(11, 16)), 15000);
+    return () => clearInterval(id);
+  }, []);
 
   const announceWithSpeech = useCallback(
     (msg: string) => {
       onAnnounce(msg);
       if (reactToSpeech) {
-        speakText(msg, { rate: speechRate });
+        speakText(msg, { rate: speechRate, lang: uiLangMeta.bcp47 });
       }
     },
-    [onAnnounce, reactToSpeech, speechRate]
+    [onAnnounce, reactToSpeech, speechRate, uiLangMeta.bcp47]
   );
 
   const openPiPWithAction = useCallback((action?: 'camera' | 'screen') => {
@@ -554,7 +595,7 @@ export function StudioRoomPage({ slug, onNavigate, onAnnounce }: StudioRoomPageP
               <span className="mono">/{room.slug}</span>
               <span className={`badge ${connStatus === 'connected' ? 'badge-green' : 'badge-yellow'}`} style={{ padding: '0 6px' }}>
                 {connStatus === 'connected' ? <Wifi size={10} aria-hidden="true" /> : <WifiOff size={10} aria-hidden="true" />}
-                {connStatus === 'connected' ? 'Live Sync' : 'Offline PWA'}
+                {connStatus === 'connected' ? t(uiLang, 'liveSync') : t(uiLang, 'offlineMode')}
               </span>
             </div>
           </div>
@@ -563,13 +604,13 @@ export function StudioRoomPage({ slug, onNavigate, onAnnounce }: StudioRoomPageP
         <nav aria-label="Workspace modes" className="mode-tabs desktop-mode-tabs" role="tablist">
           {(
             [
-              { id: 'pad', label: 'Pad', icon: FileText },
-              { id: 'canvas', label: 'Blackboard', icon: PenTool },
-              { id: 'ide', label: 'Code Lab', icon: Code2 },
-              { id: 'pm', label: 'PM Board', icon: Kanban },
-              { id: 'tutor', label: 'Tutor & Prompter', icon: GraduationCap },
-              { id: 'connect', label: 'Meetings & Share', icon: Video },
-              { id: 'split', label: 'Split', icon: Columns2 },
+              { id: 'pad', label: t(uiLang, 'pad'), icon: FileText },
+              { id: 'canvas', label: t(uiLang, 'blackboard'), icon: PenTool },
+              { id: 'ide', label: t(uiLang, 'codeLab'), icon: Code2 },
+              { id: 'pm', label: t(uiLang, 'pmBoard'), icon: Kanban },
+              { id: 'tutor', label: t(uiLang, 'tutorPrompter'), icon: GraduationCap },
+              { id: 'connect', label: t(uiLang, 'meetingsShare'), icon: Video },
+              { id: 'split', label: t(uiLang, 'split'), icon: Columns2 },
             ] as const
           ).map(({ id, label, icon: Icon }) => (
             <button
@@ -602,7 +643,7 @@ export function StudioRoomPage({ slug, onNavigate, onAnnounce }: StudioRoomPageP
           </div>
 
           <button type="button" className="btn btn-primary btn-sm" onClick={() => void openInviteDialog()}>
-            <Share2 size={14} aria-hidden="true" /> Invite &amp; QR
+            <Share2 size={14} aria-hidden="true" /> {t(uiLang, 'inviteQR')}
           </button>
           <button type="button" className="btn btn-icon btn-sm" onClick={() => setSchemePref(toggleQuickColorScheme())} aria-label="Toggle light and dark color scheme">
             <SunMoon size={15} aria-hidden="true" />
@@ -616,33 +657,43 @@ export function StudioRoomPage({ slug, onNavigate, onAnnounce }: StudioRoomPageP
         </div>
       </header>
 
-      {/* Persistent Live Presentation, Camera, Screen Recording & Pacing Dock */}
-      <div className="tutor-strip" role="region" aria-label="Live Presentation, Recording and Pacing Bar">
+      {/* Persistent Live Presentation, Camera, Screen Recording, World Clock & Pacing Dock */}
+      <div className="tutor-strip" role="region" aria-label="Live Presentation, World Clock, Recording and Pacing Bar">
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
           <button type="button" className={`btn btn-sm ${pipOpen ? 'btn-primary' : ''}`} onClick={() => setPipOpen((v) => !v)}>
-            <PictureInPicture2 size={14} aria-hidden="true" /> {pipOpen ? 'Hide PiP Studio' : 'Movable PiP'}
+            <PictureInPicture2 size={14} aria-hidden="true" /> {pipOpen ? 'Hide PiP' : t(uiLang, 'movablePiP')}
           </button>
           <button type="button" className="btn btn-sm" onClick={() => openPiPWithAction('camera')}>
-            <Camera size={14} aria-hidden="true" /> Camera &amp; Mic
+            <Camera size={14} aria-hidden="true" /> {t(uiLang, 'cameraMic')}
           </button>
           <button type="button" className="btn btn-sm" onClick={() => openPiPWithAction('screen')}>
-            <Monitor size={14} aria-hidden="true" /> Screen Record
+            <Monitor size={14} aria-hidden="true" /> {t(uiLang, 'screenRecord')}
           </button>
           <button type="button" className="btn btn-sm" onClick={() => setMode('connect')}>
-            <Video size={14} aria-hidden="true" /> Zoom / Teams / Share
+            <Video size={14} aria-hidden="true" /> {t(uiLang, 'meetingsShare')}
+          </button>
+          <button
+            type="button"
+            className={`btn btn-sm ${railOpen && railTab === 'global' ? 'btn-primary' : ''}`}
+            onClick={() => {
+              setRailOpen(true);
+              setRailTab('global');
+            }}
+          >
+            <Globe size={14} aria-hidden="true" /> {t(uiLang, 'worldClock')} · {uiLangMeta.code.toUpperCase()} · {utcNow} UTC
           </button>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-          <span style={{ fontWeight: 700, fontSize: '0.78rem', color: 'var(--text-muted)' }}>Pacing:</span>
+          <span style={{ fontWeight: 700, fontSize: '0.78rem', color: 'var(--text-muted)' }}>{t(uiLang, 'pacing')}:</span>
           <button type="button" className={`btn btn-sm ${currentUser.sticky === 'green' ? 'btn-primary' : ''}`} onClick={() => handleSetSticky('green')}>
-            Green ({greenCount})
+            {t(uiLang, 'green')} ({greenCount})
           </button>
           <button type="button" className={`btn btn-sm ${currentUser.sticky === 'yellow' ? 'btn-primary' : ''}`} onClick={() => handleSetSticky('yellow', 'Could we pause or recap?')}>
-            Yellow ({yellowCount})
+            {t(uiLang, 'yellow')} ({yellowCount})
           </button>
           <button type="button" className={`btn btn-sm ${currentUser.sticky === 'red' ? 'btn-primary' : ''}`} onClick={() => handleSetSticky('red', 'Need Tutor Reviewer support')}>
-            Red ({redCount})
+            {t(uiLang, 'red')} ({redCount})
           </button>
           {errorMsg && <span className="badge badge-yellow">{errorMsg}</span>}
           <span className="badge">Role: {ROLE_PERMISSIONS[currentUser.role].label}</span>
@@ -708,23 +759,38 @@ export function StudioRoomPage({ slug, onNavigate, onAnnounce }: StudioRoomPageP
         </main>
 
         {railOpen && (
-          <aside className="studio-rail" aria-label="Voice Accessibility, Study Assistant, WebRTC and Chat">
-            <div style={{ padding: 8, borderBottom: '1px solid var(--border)', display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 4 }}>
-              <button type="button" className={`btn btn-sm ${railTab === 'voice' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setRailTab('voice')}>
-                <AudioLines size={13} aria-hidden="true" /> Voice
+          <aside className="studio-rail" aria-label="Global Localization, World Clock, Voice, Study Assistant, WebRTC and Chat">
+            <div style={{ padding: 6, borderBottom: '1px solid var(--border)', display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 3 }}>
+              <button type="button" className={`btn btn-sm ${railTab === 'global' ? 'btn-primary' : 'btn-ghost'}`} style={{ padding: '4px 4px', fontSize: '0.74rem' }} onClick={() => setRailTab('global')}>
+                <Globe size={12} aria-hidden="true" /> {t(uiLang, 'global')}
               </button>
-              <button type="button" className={`btn btn-sm ${railTab === 'assist' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setRailTab('assist')}>
-                <Bot size={13} aria-hidden="true" /> Tutor
+              <button type="button" className={`btn btn-sm ${railTab === 'voice' ? 'btn-primary' : 'btn-ghost'}`} style={{ padding: '4px 4px', fontSize: '0.74rem' }} onClick={() => setRailTab('voice')}>
+                <AudioLines size={12} aria-hidden="true" /> {t(uiLang, 'voice')}
               </button>
-              <button type="button" className={`btn btn-sm ${railTab === 'rtc' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setRailTab('rtc')}>
-                <Radio size={13} aria-hidden="true" /> Live
+              <button type="button" className={`btn btn-sm ${railTab === 'assist' ? 'btn-primary' : 'btn-ghost'}`} style={{ padding: '4px 4px', fontSize: '0.74rem' }} onClick={() => setRailTab('assist')}>
+                <Bot size={12} aria-hidden="true" /> {t(uiLang, 'study')}
               </button>
-              <button type="button" className={`btn btn-sm ${railTab === 'chat' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setRailTab('chat')}>
-                <MessageSquare size={13} aria-hidden="true" /> Chat
+              <button type="button" className={`btn btn-sm ${railTab === 'rtc' ? 'btn-primary' : 'btn-ghost'}`} style={{ padding: '4px 4px', fontSize: '0.74rem' }} onClick={() => setRailTab('rtc')}>
+                <Radio size={12} aria-hidden="true" /> Live
+              </button>
+              <button type="button" className={`btn btn-sm ${railTab === 'chat' ? 'btn-primary' : 'btn-ghost'}`} style={{ padding: '4px 4px', fontSize: '0.74rem' }} onClick={() => setRailTab('chat')}>
+                <MessageSquare size={12} aria-hidden="true" /> Chat
               </button>
             </div>
 
             <div style={{ padding: 12, overflowY: 'auto', flex: 1 }}>
+              {railTab === 'global' && (
+                <GlobalLocaleWorldClockPanel
+                  room={room}
+                  client={client}
+                  uiLang={uiLang}
+                  speechRate={speechRate}
+                  onChangeUiLang={handleChangeUiLang}
+                  onInsertToPad={handleDictateToPad}
+                  onAnnounce={announceWithSpeech}
+                />
+              )}
+
               {railTab === 'voice' && (
                 <VoiceHubPanel
                   room={room}
@@ -808,11 +874,11 @@ export function StudioRoomPage({ slug, onNavigate, onAnnounce }: StudioRoomPageP
       <nav aria-label="Mobile workspace navigation" className="mobile-nav">
         {(
           [
-            { id: 'pad', label: 'Pad', icon: FileText },
-            { id: 'canvas', label: 'Board', icon: PenTool },
-            { id: 'ide', label: 'Lab', icon: Code2 },
-            { id: 'tutor', label: 'Tutor', icon: GraduationCap },
-            { id: 'connect', label: 'Meet', icon: Video },
+            { id: 'pad', label: t(uiLang, 'pad'), icon: FileText },
+            { id: 'canvas', label: t(uiLang, 'blackboard'), icon: PenTool },
+            { id: 'ide', label: t(uiLang, 'codeLab'), icon: Code2 },
+            { id: 'tutor', label: t(uiLang, 'tutorPrompter'), icon: GraduationCap },
+            { id: 'connect', label: t(uiLang, 'meetingsShare'), icon: Video },
           ] as const
         ).map(({ id, label, icon: Icon }) => (
           <button key={id} type="button" aria-selected={mode === id} onClick={() => setMode(id)}>
@@ -945,6 +1011,22 @@ export function StudioRoomPage({ slug, onNavigate, onAnnounce }: StudioRoomPageP
                 />
               ))}
             </div>
+          </div>
+
+          <div>
+            <label htmlFor="settings-lang-select" style={{ fontSize: '0.8rem', fontWeight: 700 }}>App Language &amp; Localization (30 Languages + RTL)</label>
+            <select
+              id="settings-lang-select"
+              className="select"
+              value={uiLang}
+              onChange={(e) => handleChangeUiLang(e.target.value)}
+            >
+              {SUPPORTED_LANGUAGES.map((lang) => (
+                <option key={lang.code} value={lang.code}>
+                  {lang.nativeName} — {lang.name} ({lang.dir.toUpperCase()})
+                </option>
+              ))}
+            </select>
           </div>
 
           <div>

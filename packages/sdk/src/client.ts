@@ -159,6 +159,16 @@ export class ElearningPadClient {
     return (await res.json()) as AssistantResponse;
   }
 
+  async translate(input: { text: string; targetLang: string; sourceLang?: string }): Promise<{ translated: string; targetLang: string; mode: string }> {
+    const res = await fetch(`${this.serverUrl}/api/translate`, {
+      method: 'POST',
+      headers: this.headers(),
+      body: JSON.stringify(input),
+    });
+    if (!res.ok) throw new Error(`Translation failed (${res.status})`);
+    return (await res.json()) as { translated: string; targetLang: string; mode: string };
+  }
+
   connectRoom(slug: string, participant?: Partial<Participant>): void {
     this.disconnect();
     this.activeRoomSlug = slug;

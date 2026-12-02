@@ -44,6 +44,23 @@ test('server health, templates, room creation, tutor-reviewer invites, 404, and 
     assert.equal(assistRes.statusCode, 200);
     assert.equal(assistRes.json().mode, 'local-offline');
     assert.ok(assistRes.json().bullets.length >= 2);
+
+    const langRes = await app.inject({ method: 'GET', url: '/api/languages' });
+    assert.equal(langRes.statusCode, 200);
+    assert.equal(langRes.json().languages.length, 30);
+
+    const trRes = await app.inject({
+      method: 'POST',
+      url: '/api/translate',
+      payload: {
+        text: 'Welcome to the workshop. Ready to run code.',
+        targetLang: 'es',
+        sourceLang: 'en',
+      },
+    });
+    assert.equal(trRes.statusCode, 200);
+    assert.equal(trRes.json().targetLang, 'es');
+    assert.ok(typeof trRes.json().translated === 'string' && trRes.json().translated.length > 0);
   } finally {
     await app.close();
     await fs.rm(tmpDir, { recursive: true, force: true });

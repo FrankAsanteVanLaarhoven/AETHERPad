@@ -6,6 +6,8 @@ import cors from '@fastify/cors';
 import websocket from '@fastify/websocket';
 import {
   ROOM_TEMPLATES,
+  SUPPORTED_LANGUAGES,
+  translateTextOffline,
   type AssistantRequest,
   type AttendanceEntry,
   type Participant,
@@ -69,6 +71,59 @@ export async function createServer(options?: { dataDir?: string }) {
   }));
 
   app.get('/api/templates', async () => ({ templates: ROOM_TEMPLATES }));
+
+  app.get('/api/languages', async () => ({ languages: SUPPORTED_LANGUAGES }));
+
+  app.post('/api/translate', async (req, reply) => {
+    const body = (req.body ?? {}) as { text?: string; targetLang?: string; sourceLang?: string };
+    const text = (body.text ?? '').trim();
+    const targetLang = (body.targetLang ?? 'en').trim();
+    const sourceLang = (body.sourceLang ?? 'en').trim();
+
+    if (!text) {
+      return reply.code(400).send({ error: 'VALIDATION_ERROR', message: 'Text is required for translation.' });
+    }
+    if (targetLang === sourceLang) {
+      return { translated: text, targetLang, mode: 'passthrough' };
+    }
+
+    // Attempt live translation endpoint when reachable, with fast fallback to offline 30-language engine
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 3500);
+      const libreUrl = process.env.LIBRETRANSLATE_URL?.trim();
+      if (libreUrl) {
+        const resp = await fetch(`${libreUrl.replace(/\/$/, '')}/translate`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({ q: text.slice(0, 1800), source: sourceLang, target: targetLang }),
+        });
+        clearTimeout(timeout);
+        if (resp.ok) {
+          const json = (await resp.json()) as { translatedText?: string };
+          if (json.translatedText) {
+            return { translated: json.translatedText, targetLang, mode: 'live' };
+          }
+        }
+      } else {
+        const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text.slice(0, 500))}&langpair=${encodeURIComponent(sourceLang)}|${encodeURIComponent(targetLang)}`;
+        const resp = await fetch(url, { signal: controller.signal });
+        clearTimeout(timeout);
+        if (resp.ok) {
+          const json = (await resp.json()) as { responseData?: { translatedText?: string }; responseStatus?: number };
+          if (json.responseStatus === 200 && json.responseData?.translatedText) {
+            return { translated: json.responseData.translatedText, targetLang, mode: 'live' };
+          }
+        }
+      }
+    } catch {
+      // Fall back cleanly offline
+    }
+
+    const offline = translateTextOffline(text, targetLang);
+    return { translated: offline.translated, targetLang, mode: offline.mode };
+  });
 
   app.get('/api/rooms', async () => ({ rooms: store.listSummaries() }));
 

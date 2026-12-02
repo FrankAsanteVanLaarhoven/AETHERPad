@@ -94,13 +94,14 @@ export function createSpeechRecognizer(options: {
 
 export function speakText(
   text: string,
-  opts?: { rate?: number; pitch?: number; voiceName?: string; onEnd?: () => void }
+  opts?: { rate?: number; pitch?: number; lang?: string; voiceName?: string; onEnd?: () => void }
 ): boolean {
   if (!isTTSSupported() || !text.trim()) return false;
   window.speechSynthesis.cancel();
   const utterance = new SpeechSynthesisUtterance(text);
   utterance.rate = opts?.rate ?? 1.0;
   utterance.pitch = opts?.pitch ?? 1.0;
+  if (opts?.lang) utterance.lang = opts.lang;
   if (opts?.voiceName) {
     const match = window.speechSynthesis.getVoices().find((v) => v.name === opts.voiceName);
     if (match) utterance.voice = match;

@@ -1,0 +1,849 @@
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import QRCode from 'qrcode';
+import {
+  ArrowLeft,
+  AudioLines,
+  Bot,
+  Code2,
+  Columns2,
+  Copy,
+  FileText,
+  GraduationCap,
+  Kanban,
+  MessageSquare,
+  PanelRight,
+  PenTool,
+  PictureInPicture2,
+  Radio,
+  Send,
+  Settings,
+  Share2,
+  SunMoon,
+  Users,
+  Wifi,
+  WifiOff,
+} from 'lucide-react';
+import {
+  AUTHOR_PALETTE,
+  createRoomFromTemplate,
+  ROLE_PERMISSIONS,
+  runLocalAssistant,
+  type AssistantActionType,
+  type AssistantResponse,
+  type InviteRecord,
+  type Participant,
+  type RoomState,
+  type StickyStatus,
+  type UserRole,
+  type WorkspaceMode,
+} from '@elearningpad/shared';
+import { createElearningPadClient } from '@elearningpad/sdk';
+import { PadView } from '../features/pad/PadView';
+import { TutorCockpitView } from '../features/tutor/TutorCockpitView';
+import { WebRTCHuddlePanel } from '../features/rtc/WebRTCHuddlePanel';
+import { AssistantPanel } from '../features/ai/AssistantPanel';
+import { VoiceHubPanel } from '../features/voice/VoiceHubPanel';
+import { LiveMediaPiPStudio } from '../features/media/LiveMediaPiPStudio';
+import { ModalDialog } from '../components/ModalDialog';
+import {
+  getReadableFontEnabled,
+  getStoredColorScheme,
+  setColorSchemePreference,
+  setReadableFontEnabled,
+  toggleQuickColorScheme,
+  type ColorSchemePref,
+} from '../lib/theme';
+import { speakText, stopSpeaking, type VoiceCommandAction } from '../lib/speech-engine';
+
+const BlackboardCanvasView = lazy(() => import('../features/canvas/BlackboardCanvasView'));
+const LabWorkbenchView = lazy(() => import('../features/ide/LabWorkbenchView'));
+const PMBoardView = lazy(() => import('../features/pm/PMBoardView'));
+
+interface StudioRoomPageProps {
+  slug: string;
+  onNavigate: (path: string) => void;
+  onAnnounce: (msg: string) => void;
+}
+
+export function StudioRoomPage({ slug, onNavigate, onAnnounce }: StudioRoomPageProps) {
+  const params = new URLSearchParams(window.location.search);
+  const isEmbed = params.get('embed') === '1';
+  const initialMode = (params.get('mode') as WorkspaceMode | null) ?? 'pad';
+  const initialRole = (params.get('role') as UserRole | null) ?? 'host';
+
+  const [room, setRoom] = useState<RoomState | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState('');
+  const [connStatus, setConnStatus] = useState<'connecting' | 'connected' | 'offline'>('connecting');
+  const [mode, setMode] = useState<WorkspaceMode>(initialMode);
+  const [railOpen, setRailOpen] = useState(!isEmbed);
+  const [railTab, setRailTab] = useState<'voice' | 'assist' | 'rtc' | 'chat'>('voice');
+  const [pipOpen, setPipOpen] = useState(false);
+
+  const [reactToSpeech, setReactToSpeech] = useState(false);
+  const [speechToSpeech, setSpeechToSpeech] = useState(true);
+  const [speechRate, setSpeechRate] = useState(1.0);
+
+  const [highlightedLine, setHighlightedLine] = useState<number | null>(() => {
+    const m = window.location.hash.match(/^#L(\d+)$/);
+    return m ? Number(m[1]) : null;
+  });
+
+  const [assistantResponse, setAssistantResponse] = useState<AssistantResponse | null>(null);
+  const [chatDraft, setChatDraft] = useState('');
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [inviteRole, setInviteRole] = useState<UserRole>('collaborator');
+  const [activeInvite, setActiveInvite] = useState<InviteRecord | null>(null);
+  const [qrDataUrl, setQrDataUrl] = useState('');
+  const [copiedInvite, setCopiedInvite] = useState(false);
+
+  const [schemePref, setSchemePref] = useState<ColorSchemePref>(getStoredColorScheme);
+  const [readableFont, setReadableFont] = useState<boolean>(getReadableFontEnabled);
+
+  const [currentUser, setCurrentUser] = useState<Participant>(() => ({
+    id: `u-${Math.random().toString(36).slice(2, 8)}`,
+    name: 'Alex Rivera',
+    pronouns: 'they/them',
+    institution: 'AETHERPad Studio',
+    role: initialRole,
+    color: AUTHOR_PALETTE[1],
+    sticky: 'green',
+    online: true,
+    joinedAt: new Date().toISOString(),
+  }));
+
+  const client = useMemo(() => createElearningPadClient({ serverUrl: window.location.origin }), []);
+  const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const announceWithSpeech = useCallback(
+    (msg: string) => {
+      onAnnounce(msg);
+      if (reactToSpeech) {
+        speakText(msg, { rate: speechRate });
+      }
+    },
+    [onAnnounce, reactToSpeech, speechRate]
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setErrorMsg('');
+
+    const load = async () => {
+      try {
+        const fetched = await client.getRoom(slug);
+        if (!cancelled) {
+          setRoom(fetched);
+          try {
+            localStorage.setItem(`aetherpad-v2-cache:${slug}`, JSON.stringify(fetched));
+          } catch {
+            // Ignore quota errors
+          }
+        }
+      } catch {
+        let fallback: RoomState | null = null;
+        try {
+          const cached = localStorage.getItem(`aetherpad-v2-cache:${slug}`);
+          if (cached) fallback = JSON.parse(cached) as RoomState;
+        } catch {
+          // Ignore
+        }
+        if (!fallback) {
+          try {
+            fallback = await client.createRoom({ slug, template: 'workshop-studio' });
+          } catch {
+            fallback = createRoomFromTemplate(slug, 'workshop-studio');
+            setErrorMsg('Sync server offline — working in local offline PWA mode.');
+          }
+        }
+        if (!cancelled) setRoom(fallback);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [client, slug]);
+
+  useEffect(() => {
+    const unsubState = client.on('room:state', (next) => {
+      setRoom(next);
+      try {
+        localStorage.setItem(`aetherpad-v2-cache:${slug}`, JSON.stringify(next));
+      } catch {
+        // Ignore
+      }
+    });
+    const unsubConn = client.on('connection:change', ({ status }) => setConnStatus(status));
+    client.connectRoom(slug, currentUser);
+
+    return () => {
+      unsubState();
+      unsubConn();
+      client.disconnect();
+    };
+  }, [client, slug]);
+
+  useEffect(() => {
+    if (room) {
+      document.title = `${room.title} (${mode.toUpperCase()}) | AETHERPad`;
+    }
+  }, [room, mode]);
+
+  useEffect(() => {
+    const onMsg = (evt: MessageEvent) => {
+      if (!evt.data || typeof evt.data !== 'object') return;
+      const { type, payload } = evt.data as { type?: string; payload?: Record<string, unknown> };
+      if (type === 'elearningpad:set-mode' && payload?.mode) {
+        setMode(payload.mode as WorkspaceMode);
+      } else if (type === 'elearningpad:jump-line' && payload?.lineNumber) {
+        setMode('pad');
+        setHighlightedLine(Number(payload.lineNumber));
+      }
+    };
+    window.addEventListener('message', onMsg);
+    return () => window.removeEventListener('message', onMsg);
+  }, []);
+
+  useEffect(() => {
+    if (!highlightedLine || mode !== 'pad' || !room) return;
+    const targetLine = Math.min(highlightedLine, room.lines.length);
+    const el = document.getElementById(`L${targetLine}`);
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [highlightedLine, mode, room?.lines.length]);
+
+  const updateRoom = useCallback(
+    (updater: (prev: RoomState) => RoomState) => {
+      setRoom((prev) => {
+        if (!prev) return prev;
+        const next = { ...updater(prev), updatedAt: new Date().toISOString() };
+        try {
+          localStorage.setItem(`aetherpad-v2-cache:${slug}`, JSON.stringify(next));
+        } catch {
+          // Ignore
+        }
+        if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+        syncTimerRef.current = setTimeout(() => {
+          client.pushRoomState(next);
+        }, 120);
+        return next;
+      });
+    },
+    [client, slug]
+  );
+
+  const handleSetSticky = (status: StickyStatus, note?: string) => {
+    setCurrentUser((prev) => ({ ...prev, sticky: status, stickyNote: note }));
+    updateRoom((prev) => {
+      const exists = prev.participants.some((p) => p.id === currentUser.id);
+      const participants = exists
+        ? prev.participants.map((p) =>
+            p.id === currentUser.id ? { ...p, sticky: status, stickyNote: note, online: true } : p
+          )
+        : [...prev.participants, { ...currentUser, sticky: status, stickyNote: note, online: true }];
+      return { ...prev, participants };
+    });
+    announceWithSpeech(`Pacing status updated to ${status}.`);
+  };
+
+  const handleTriggerAssistant = async (
+    action: AssistantActionType,
+    code?: string,
+    errOut?: string,
+    customPrompt?: string
+  ) => {
+    if (!room) return;
+    setRailOpen(true);
+    setRailTab('assist');
+    const req = {
+      provider: 'local' as const,
+      action,
+      prompt: customPrompt ?? `Execute ${action}`,
+      roomSlug: room.slug,
+      context: {
+        roomTitle: room.title,
+        padLines: room.lines.map((l) => l.text),
+        exerciseResponses: room.exercises.flatMap((e) =>
+          e.responses.map((r) => ({ authorName: r.authorName, content: r.content }))
+        ),
+        code,
+        errorOutput: errOut,
+      },
+    };
+    try {
+      const res = await client.runAssistant(req);
+      setAssistantResponse(res);
+      if (speechToSpeech) speakText(`${res.summary}. ${res.bullets[0] ?? ''}`, { rate: speechRate });
+    } catch {
+      const res = runLocalAssistant(req);
+      setAssistantResponse(res);
+      if (speechToSpeech) speakText(`${res.summary}. ${res.bullets[0] ?? ''}`, { rate: speechRate });
+    }
+  };
+
+  const handleDictateToPad = (text: string) => {
+    updateRoom((prev) => ({
+      ...prev,
+      lines: [
+        ...prev.lines,
+        {
+          id: `l-voice-${Date.now()}`,
+          lineNumber: prev.lines.length + 1,
+          text,
+          kind: 'bullet',
+          authorId: currentUser.id,
+          authorName: currentUser.name,
+          authorColor: currentUser.color,
+          updatedAt: new Date().toISOString(),
+        },
+      ],
+    }));
+    announceWithSpeech('Dictated note added to collaborative pad.');
+  };
+
+  const handleVoiceCommand = (cmd: VoiceCommandAction, rawTranscript: string) => {
+    if (cmd.type === 'switch-mode' && cmd.mode) {
+      setMode(cmd.mode);
+      announceWithSpeech(`Switched workspace to ${cmd.mode}.`);
+      return;
+    }
+    if (cmd.type === 'set-sticky' && cmd.sticky) {
+      handleSetSticky(cmd.sticky);
+      return;
+    }
+    if (cmd.type === 'add-note' && cmd.text) {
+      handleDictateToPad(cmd.text);
+      setMode('pad');
+      return;
+    }
+    if (cmd.type === 'ask-assistant') {
+      void handleTriggerAssistant('ask', undefined, undefined, cmd.text || rawTranscript);
+      return;
+    }
+    if (cmd.type === 'read-pad' && room) {
+      speakText(`${room.title}. ${room.lines.slice(0, 6).map((l) => l.text).join('. ')}`, { rate: speechRate });
+      return;
+    }
+    if (cmd.type === 'stop-speaking') {
+      stopSpeaking();
+      return;
+    }
+    if (cmd.type === 'open-pip') {
+      setPipOpen(true);
+      announceWithSpeech('Opened movable Picture-in-Picture presentation studio.');
+      return;
+    }
+    if (cmd.type === 'start-timer') {
+      updateRoom((prev) => ({ ...prev, timer: { ...prev.timer, running: true, updatedAt: new Date().toISOString() } }));
+      announceWithSpeech('Started session countdown timer.');
+      return;
+    }
+    handleDictateToPad(rawTranscript);
+  };
+
+  const openInviteDialog = async (roleOverride?: UserRole) => {
+    const targetRole = roleOverride ?? inviteRole;
+    setInviteOpen(true);
+    let invite: InviteRecord;
+    try {
+      invite = await client.createInvite(slug, targetRole, currentUser.name, 100);
+    } catch {
+      invite = {
+        token: 'offline-local',
+        roomSlug: slug,
+        joinCode: `${slug.slice(0, 3).toUpperCase()}-LOCAL`,
+        role: targetRole,
+        createdBy: currentUser.name,
+        expiresAt: new Date(Date.now() + 86400000).toISOString(),
+        uses: 0,
+        maxUses: 100,
+      };
+    }
+    setActiveInvite(invite);
+    const shareUrl = `${window.location.origin}/room/${encodeURIComponent(slug)}?role=${invite.role}&code=${invite.joinCode}`;
+    try {
+      const dataUrl = await QRCode.toDataURL(shareUrl, { width: 220, margin: 1 });
+      setQrDataUrl(dataUrl);
+    } catch {
+      setQrDataUrl('');
+    }
+  };
+
+  const sendChat = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!chatDraft.trim()) return;
+    const text = chatDraft.trim();
+    updateRoom((prev) => ({
+      ...prev,
+      chat: [
+        ...prev.chat,
+        {
+          id: `ch-${Date.now()}`,
+          authorId: currentUser.id,
+          authorName: currentUser.name,
+          authorColor: currentUser.color,
+          text,
+          createdAt: new Date().toISOString(),
+          channel: 'main',
+        },
+      ],
+    }));
+    setChatDraft('');
+    if (reactToSpeech) speakText(`${currentUser.name} says: ${text}`, { rate: speechRate });
+  };
+
+  if (loading || !room) {
+    return (
+      <main id="main-content" className="container" style={{ padding: '48px 16px', textAlign: 'center' }}>
+        <h1 style={{ fontSize: '1.35rem' }}>Loading workspace &ldquo;{slug}&rdquo;…</h1>
+        <progress aria-label="Loading collaborative workspace" style={{ width: 240 }} />
+      </main>
+    );
+  }
+
+  const greenCount = room.participants.filter((p) => p.sticky === 'green').length;
+  const yellowCount = room.participants.filter((p) => p.sticky === 'yellow').length;
+  const redCount = room.participants.filter((p) => p.sticky === 'red').length;
+
+  const shareUrl = activeInvite
+    ? `${window.location.origin}/room/${encodeURIComponent(slug)}?role=${activeInvite.role}&code=${activeInvite.joinCode}`
+    : `${window.location.origin}/room/${encodeURIComponent(slug)}`;
+
+  return (
+    <div className="studio-shell">
+      <header className="studio-header">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+          {!isEmbed && (
+            <button type="button" className="btn btn-ghost btn-icon" onClick={() => onNavigate('/')} aria-label="Back to Studio Home">
+              <ArrowLeft size={17} aria-hidden="true" />
+            </button>
+          )}
+          <img src="/favicon.svg" alt="" width={26} height={26} />
+          <div style={{ minWidth: 0 }}>
+            <h1 style={{ margin: 0, fontSize: '0.98rem', fontWeight: 800, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 260 }}>
+              {room.title}
+            </h1>
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: '0.73rem', color: 'var(--text-muted)' }}>
+              <span className="mono">/{room.slug}</span>
+              <span className={`badge ${connStatus === 'connected' ? 'badge-green' : 'badge-yellow'}`} style={{ padding: '0 6px' }}>
+                {connStatus === 'connected' ? <Wifi size={10} aria-hidden="true" /> : <WifiOff size={10} aria-hidden="true" />}
+                {connStatus === 'connected' ? 'Live Sync' : 'Offline PWA'}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <nav aria-label="Workspace modes" className="mode-tabs desktop-mode-tabs" role="tablist">
+          {(
+            [
+              { id: 'pad', label: 'Pad', icon: FileText },
+              { id: 'canvas', label: 'Blackboard', icon: PenTool },
+              { id: 'ide', label: 'Code Lab', icon: Code2 },
+              { id: 'pm', label: 'PM Board', icon: Kanban },
+              { id: 'tutor', label: 'Tutor & Review', icon: GraduationCap },
+              { id: 'split', label: 'Split', icon: Columns2 },
+            ] as const
+          ).map(({ id, label, icon: Icon }) => (
+            <button key={id} type="button" role="tab" className="tab-btn" aria-selected={mode === id} onClick={() => setMode(id)}>
+              <Icon size={14} aria-hidden="true" /> {label}
+            </button>
+          ))}
+        </nav>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <button
+            type="button"
+            className={`btn btn-sm ${pipOpen ? 'btn-primary' : ''}`}
+            aria-pressed={pipOpen}
+            onClick={() => setPipOpen((v) => !v)}
+          >
+            <PictureInPicture2 size={14} aria-hidden="true" /> PiP &amp; Record
+          </button>
+          <span className="badge" title="Participants in room">
+            <Users size={12} aria-hidden="true" /> {room.participants.length}
+          </span>
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => void openInviteDialog()}>
+            <Share2 size={14} aria-hidden="true" /> Invite &amp; QR
+          </button>
+          <button type="button" className="btn btn-icon btn-sm" onClick={() => setSchemePref(toggleQuickColorScheme())} aria-label="Toggle light and dark color scheme">
+            <SunMoon size={15} aria-hidden="true" />
+          </button>
+          <button type="button" className="btn btn-icon btn-sm" onClick={() => setSettingsOpen(true)} aria-label="Open profile, role and accessibility settings">
+            <Settings size={15} aria-hidden="true" />
+          </button>
+          <button type="button" className={`btn btn-icon btn-sm ${railOpen ? 'btn-primary' : ''}`} aria-pressed={railOpen} onClick={() => setRailOpen((v) => !v)} aria-label="Toggle Voice, Assistant, WebRTC and Chat sidebar">
+            <PanelRight size={15} aria-hidden="true" />
+          </button>
+        </div>
+      </header>
+
+      <div className="tutor-strip" role="region" aria-label="Live Tutor Pacing Bar">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          <span style={{ fontWeight: 700, fontSize: '0.78rem', color: 'var(--text-muted)' }}>Pacing Flag:</span>
+          <button type="button" className={`btn btn-sm ${currentUser.sticky === 'green' ? 'btn-primary' : ''}`} onClick={() => handleSetSticky('green')}>
+            Green ({greenCount})
+          </button>
+          <button type="button" className={`btn btn-sm ${currentUser.sticky === 'yellow' ? 'btn-primary' : ''}`} onClick={() => handleSetSticky('yellow', 'Could we pause or recap?')}>
+            Yellow ({yellowCount})
+          </button>
+          <button type="button" className={`btn btn-sm ${currentUser.sticky === 'red' ? 'btn-primary' : ''}`} onClick={() => handleSetSticky('red', 'Need Tutor Reviewer support')}>
+            Red ({redCount})
+          </button>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          {errorMsg && <span className="badge badge-yellow">{errorMsg}</span>}
+          <span className="badge">Role: {ROLE_PERMISSIONS[currentUser.role].label}</span>
+          <span className="badge mono">
+            Timer: {String(Math.floor(room.timer.remainingSec / 60)).padStart(2, '0')}:
+            {String(room.timer.remainingSec % 60).padStart(2, '0')}
+          </span>
+        </div>
+      </div>
+
+      <div className={`studio-body ${railOpen ? '' : 'no-rail'}`}>
+        <main id="main-content" className="studio-main">
+          <Suspense
+            fallback={
+              <div style={{ padding: 32, textAlign: 'center' }}>
+                <p>Loading workspace module…</p>
+                <progress aria-label="Loading workspace module" />
+              </div>
+            }
+          >
+            {mode === 'pad' && (
+              <PadView
+                room={room}
+                currentUser={currentUser}
+                highlightedLine={highlightedLine}
+                speechRate={speechRate}
+                onUpdateRoom={updateRoom}
+                onSelectLine={(lineNum) => {
+                  setHighlightedLine(lineNum);
+                  window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#L${lineNum}`);
+                  navigator.clipboard?.writeText(window.location.href).catch(() => undefined);
+                  announceWithSpeech(`Copied deep link #L${lineNum}.`);
+                }}
+                onTriggerAssistant={(action) => void handleTriggerAssistant(action)}
+                onAnnounce={announceWithSpeech}
+              />
+            )}
+
+            {mode === 'canvas' && (
+              <BlackboardCanvasView
+                room={room}
+                currentUser={currentUser}
+                onUpdateRoom={updateRoom}
+                onAnnounce={announceWithSpeech}
+              />
+            )}
+
+            {mode === 'ide' && (
+              <LabWorkbenchView
+                room={room}
+                currentUser={currentUser}
+                onUpdateRoom={updateRoom}
+                onAskAssistant={(action, code, err) => void handleTriggerAssistant(action, code, err)}
+                onAnnounce={announceWithSpeech}
+              />
+            )}
+
+            {mode === 'pm' && (
+              <PMBoardView
+                room={room}
+                currentUser={currentUser}
+                onUpdateRoom={updateRoom}
+                onJumpToLine={(line) => {
+                  setHighlightedLine(line);
+                  setMode('pad');
+                }}
+                onTriggerAssistant={(action) => void handleTriggerAssistant(action)}
+                onAnnounce={announceWithSpeech}
+              />
+            )}
+
+            {mode === 'tutor' && (
+              <TutorCockpitView
+                room={room}
+                currentUser={currentUser}
+                speechRate={speechRate}
+                onUpdateRoom={updateRoom}
+                onSetSticky={handleSetSticky}
+                onTriggerAssistant={(action) => void handleTriggerAssistant(action)}
+                onAnnounce={announceWithSpeech}
+              />
+            )}
+
+            {mode === 'split' && (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))', gap: 16 }}>
+                <PadView
+                  room={room}
+                  currentUser={currentUser}
+                  highlightedLine={highlightedLine}
+                  speechRate={speechRate}
+                  onUpdateRoom={updateRoom}
+                  onSelectLine={(lineNum) => setHighlightedLine(lineNum)}
+                  onTriggerAssistant={(action) => void handleTriggerAssistant(action)}
+                  onAnnounce={announceWithSpeech}
+                />
+                <LabWorkbenchView
+                  room={room}
+                  currentUser={currentUser}
+                  onUpdateRoom={updateRoom}
+                  onAskAssistant={(action, code, err) => void handleTriggerAssistant(action, code, err)}
+                  onAnnounce={announceWithSpeech}
+                />
+              </div>
+            )}
+          </Suspense>
+        </main>
+
+        {railOpen && (
+          <aside className="studio-rail" aria-label="Voice Accessibility, Study Assistant, WebRTC and Chat">
+            <div style={{ padding: 8, borderBottom: '1px solid var(--border)', display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 4 }}>
+              <button type="button" className={`btn btn-sm ${railTab === 'voice' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setRailTab('voice')}>
+                <AudioLines size={13} aria-hidden="true" /> Voice
+              </button>
+              <button type="button" className={`btn btn-sm ${railTab === 'assist' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setRailTab('assist')}>
+                <Bot size={13} aria-hidden="true" /> Tutor
+              </button>
+              <button type="button" className={`btn btn-sm ${railTab === 'rtc' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setRailTab('rtc')}>
+                <Radio size={13} aria-hidden="true" /> Live
+              </button>
+              <button type="button" className={`btn btn-sm ${railTab === 'chat' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setRailTab('chat')}>
+                <MessageSquare size={13} aria-hidden="true" /> Chat
+              </button>
+            </div>
+
+            <div style={{ padding: 12, overflowY: 'auto', flex: 1 }}>
+              {railTab === 'voice' && (
+                <VoiceHubPanel
+                  room={room}
+                  reactToSpeech={reactToSpeech}
+                  speechToSpeech={speechToSpeech}
+                  speechRate={speechRate}
+                  onToggleReactToSpeech={setReactToSpeech}
+                  onToggleSpeechToSpeech={setSpeechToSpeech}
+                  onChangeSpeechRate={setSpeechRate}
+                  onExecuteVoiceCommand={handleVoiceCommand}
+                  onDictateToPad={handleDictateToPad}
+                  onAnnounce={onAnnounce}
+                />
+              )}
+
+              {railTab === 'assist' && (
+                <AssistantPanel
+                  room={room}
+                  client={client}
+                  latestResponse={assistantResponse}
+                  speechToSpeech={speechToSpeech}
+                  speechRate={speechRate}
+                  onResponse={setAssistantResponse}
+                  onUpdateRoom={updateRoom}
+                  onAnnounce={onAnnounce}
+                />
+              )}
+
+              {railTab === 'rtc' && (
+                <WebRTCHuddlePanel
+                  client={client}
+                  roomSlug={room.slug}
+                  peerId={currentUser.id}
+                  displayName={currentUser.name}
+                  onOpenPiP={() => setPipOpen(true)}
+                  onAnnounce={announceWithSpeech}
+                />
+              )}
+
+              {railTab === 'chat' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10, height: '100%' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flex: 1 }}>
+                    {room.chat.map((m) => (
+                      <div key={m.id} style={{ padding: '8px 10px', borderRadius: 9, background: 'var(--surface-2)', borderLeft: `3px solid ${m.authorColor}`, fontSize: '0.84rem' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 2 }}>
+                          <strong>{m.authorName}</strong>
+                          <span className="badge" style={{ fontSize: '0.68rem' }}>{m.channel}</span>
+                        </div>
+                        <p style={{ margin: 0 }}>{m.text}</p>
+                      </div>
+                    ))}
+                  </div>
+                  <form onSubmit={sendChat} style={{ display: 'flex', gap: 6 }}>
+                    <label htmlFor="room-chat-input" className="visually-hidden">Send room chat message</label>
+                    <input id="room-chat-input" className="input" value={chatDraft} onChange={(e) => setChatDraft(e.target.value)} placeholder="Message room or @mention..." />
+                    <button type="submit" className="btn btn-primary btn-sm" aria-label="Send chat message">
+                      <Send size={13} aria-hidden="true" />
+                    </button>
+                  </form>
+                </div>
+              )}
+            </div>
+          </aside>
+        )}
+      </div>
+
+      {/* Movable Floating Picture-in-Picture Presentation & Recording Studio */}
+      <LiveMediaPiPStudio
+        open={pipOpen}
+        roomSlug={room.slug}
+        onClose={() => setPipOpen(false)}
+        onAnnounce={announceWithSpeech}
+      />
+
+      <nav aria-label="Mobile workspace navigation" className="mobile-nav">
+        {(
+          [
+            { id: 'pad', label: 'Pad', icon: FileText },
+            { id: 'canvas', label: 'Board', icon: PenTool },
+            { id: 'ide', label: 'Lab', icon: Code2 },
+            { id: 'tutor', label: 'Tutor', icon: GraduationCap },
+            { id: 'pm', label: 'PM', icon: Kanban },
+          ] as const
+        ).map(({ id, label, icon: Icon }) => (
+          <button key={id} type="button" aria-selected={mode === id} onClick={() => setMode(id)}>
+            <Icon size={18} aria-hidden="true" />
+            <span>{label}</span>
+          </button>
+        ))}
+      </nav>
+
+      <ModalDialog open={inviteOpen} onClose={() => setInviteOpen(false)} title="Collaborative Invite & Mobile QR Join">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div>
+            <label htmlFor="invite-role-select" style={{ fontSize: '0.8rem', fontWeight: 700 }}>Invite Role Permission</label>
+            <select
+              id="invite-role-select"
+              className="select"
+              value={inviteRole}
+              onChange={(e) => {
+                const next = e.target.value as UserRole;
+                setInviteRole(next);
+                void openInviteDialog(next);
+              }}
+            >
+              <option value="collaborator">Learner / Collaborator (Edit &amp; Run Code)</option>
+              <option value="tutor-reviewer">Tutor Reviewer (Review &amp; Approve Submissions)</option>
+              <option value="ta">Co-Instructor / TA (Moderate &amp; Lock Lines)</option>
+              <option value="reviewer">Reviewer (Comment &amp; Run Code)</option>
+              <option value="observer">Observer (Read-Only)</option>
+            </select>
+          </div>
+
+          <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
+            {qrDataUrl && (
+              <img src={qrDataUrl} alt={`QR code to join room ${room.slug} on mobile`} width={176} height={176} style={{ borderRadius: 10, border: '1px solid var(--border)', background: '#ffffff', padding: 6 }} />
+            )}
+            <div style={{ flex: 1, minWidth: 200, display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div>
+                <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>Mobile / Classroom Join Code</span>
+                <div className="mono" style={{ fontSize: '1.4rem', fontWeight: 800 }}>
+                  {activeInvite?.joinCode ?? 'COHORT-01'}
+                </div>
+              </div>
+              <div className="mono" style={{ fontSize: '0.76rem', wordBreak: 'break-all', background: 'var(--surface-2)', padding: 8, borderRadius: 8 }}>
+                {shareUrl}
+              </div>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => {
+                  navigator.clipboard?.writeText(shareUrl).catch(() => undefined);
+                  setCopiedInvite(true);
+                  setTimeout(() => setCopiedInvite(false), 1800);
+                  announceWithSpeech('Copied collaborative invite link.');
+                }}
+              >
+                <Copy size={15} aria-hidden="true" /> {copiedInvite ? 'Copied Invite Link!' : 'Copy Invite URL'}
+              </button>
+            </div>
+          </div>
+        </div>
+      </ModalDialog>
+
+      <ModalDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} title="Profile, Role, Theme & Accessibility">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <div>
+              <label htmlFor="prof-name" style={{ fontSize: '0.8rem', fontWeight: 700 }}>Display Name</label>
+              <input id="prof-name" className="input" value={currentUser.name} onChange={(e) => setCurrentUser((u) => ({ ...u, name: e.target.value }))} />
+            </div>
+            <div>
+              <label htmlFor="prof-role" style={{ fontSize: '0.8rem', fontWeight: 700 }}>Active Workspace Role</label>
+              <select
+                id="prof-role"
+                className="select"
+                value={currentUser.role}
+                onChange={(e) => setCurrentUser((u) => ({ ...u, role: e.target.value as UserRole }))}
+              >
+                <option value="host">Host / Instructor</option>
+                <option value="tutor-reviewer">Tutor Reviewer</option>
+                <option value="ta">Co-Instructor / TA</option>
+                <option value="collaborator">Learner / Collaborator</option>
+                <option value="reviewer">Reviewer (Comment)</option>
+                <option value="observer">Observer (Read-Only)</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <span style={{ fontSize: '0.8rem', fontWeight: 700, display: 'block', marginBottom: 6 }}>Author Highlight Color</span>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {AUTHOR_PALETTE.map((hex) => (
+                <button
+                  key={hex}
+                  type="button"
+                  onClick={() => setCurrentUser((u) => ({ ...u, color: hex }))}
+                  aria-label={`Select author color ${hex}`}
+                  aria-pressed={currentUser.color === hex}
+                  style={{
+                    width: 28,
+                    height: 28,
+                    borderRadius: '50%',
+                    border: currentUser.color === hex ? '3px solid var(--text)' : '1px solid var(--border)',
+                    background: hex,
+                    cursor: 'pointer',
+                  }}
+                />
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="scheme-select" style={{ fontSize: '0.8rem', fontWeight: 700 }}>Color Scheme (System / Light / Dark)</label>
+            <select
+              id="scheme-select"
+              className="select"
+              value={schemePref}
+              onChange={(e) => {
+                const next = e.target.value as ColorSchemePref;
+                setSchemePref(next);
+                setColorSchemePreference(next);
+              }}
+            >
+              <option value="system">System Default (Follows OS)</option>
+              <option value="light">Daylight Light Theme</option>
+              <option value="dark">Studio Dark Theme</option>
+            </select>
+          </div>
+
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.9rem', cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={readableFont}
+              onChange={(e) => {
+                setReadableFont(e.target.checked);
+                setReadableFontEnabled(e.target.checked);
+              }}
+            />
+            Enable high-legibility / dyslexia-friendly spacing mode
+          </label>
+        </div>
+      </ModalDialog>
+    </div>
+  );
+}

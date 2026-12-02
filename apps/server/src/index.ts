@@ -1,0 +1,411 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import Fastify from 'fastify';
+import cors from '@fastify/cors';
+import websocket from '@fastify/websocket';
+import {
+  ROOM_TEMPLATES,
+  type AssistantRequest,
+  type AttendanceEntry,
+  type Participant,
+  type RoomState,
+  type RoomTemplateId,
+  type StickyStatus,
+  type UserRole,
+} from '@elearningpad/shared';
+import { RoomStore } from './store.js';
+import { handleAssistantRequest } from './assistant-gateway.js';
+
+interface SocketLike {
+  readyState: number;
+  send(data: string): void;
+}
+
+interface RoomSocketMeta {
+  socket: SocketLike;
+  peerId?: string;
+  displayName?: string;
+  media?: { audio: boolean; video: boolean; screen: boolean };
+}
+
+export async function createServer(options?: { dataDir?: string }) {
+  const app = Fastify({ logger: false });
+  await app.register(cors, { origin: true });
+  await app.register(websocket);
+
+  const dirname = path.dirname(fileURLToPath(import.meta.url));
+  const dataDir = options?.dataDir ?? path.resolve(dirname, '../data');
+  const store = new RoomStore(dataDir);
+  await store.init();
+
+  const roomSockets = new Map<string, Set<RoomSocketMeta>>();
+
+  function getRoomPeers(slug: string): Set<RoomSocketMeta> {
+    let set = roomSockets.get(slug);
+    if (!set) {
+      set = new Set();
+      roomSockets.set(slug, set);
+    }
+    return set;
+  }
+
+  function broadcastToRoom(slug: string, payload: unknown, except?: SocketLike) {
+    const peers = roomSockets.get(slug);
+    if (!peers) return;
+    const raw = JSON.stringify(payload);
+    for (const meta of peers) {
+      if (meta.socket !== except && meta.socket.readyState === 1) {
+        meta.socket.send(raw);
+      }
+    }
+  }
+
+  app.get('/api/health', async () => ({
+    status: 'ok',
+    service: 'elearningpad-sync-server',
+    webrtcSignaling: true,
+    timestamp: new Date().toISOString(),
+  }));
+
+  app.get('/api/templates', async () => ({ templates: ROOM_TEMPLATES }));
+
+  app.get('/api/rooms', async () => ({ rooms: store.listSummaries() }));
+
+  app.post('/api/rooms', async (req, reply) => {
+    const body = (req.body ?? {}) as { slug?: string; title?: string; template?: RoomTemplateId };
+    const template: RoomTemplateId = body.template ?? 'workshop-studio';
+    const room = await store.create({ slug: body.slug, title: body.title, template });
+    return reply.code(201).send({ room });
+  });
+
+  app.get('/api/rooms/:slug', async (req, reply) => {
+    const { slug } = req.params as { slug: string };
+    const room = store.get(slug);
+    if (!room) {
+      return reply.code(404).send({
+        error: 'ROOM_NOT_FOUND',
+        message: `Workspace "${slug}" does not exist yet. Create it from a template or check your join link.`,
+      });
+    }
+    return { room };
+  });
+
+  app.put('/api/rooms/:slug', async (req, reply) => {
+    const { slug } = req.params as { slug: string };
+    const body = (req.body ?? {}) as { room?: RoomState };
+    if (!body.room) {
+      return reply.code(400).send({ error: 'INVALID_BODY', message: 'Missing room state payload.' });
+    }
+    const saved = await store.save(slug, body.room);
+    broadcastToRoom(slug, { type: 'room:state', room: saved });
+    return { room: saved };
+  });
+
+  app.post('/api/rooms/:slug/attendance', async (req, reply) => {
+    const { slug } = req.params as { slug: string };
+    const room = store.get(slug);
+    if (!room) return reply.code(404).send({ error: 'ROOM_NOT_FOUND', message: 'Room not found.' });
+    const entry = (req.body ?? {}) as Omit<AttendanceEntry, 'id' | 'checkedInAt'>;
+    if (!entry.name?.trim()) {
+      return reply.code(400).send({ error: 'VALIDATION_ERROR', message: 'Participant name is required.' });
+    }
+    const next: RoomState = {
+      ...room,
+      attendance: [
+        ...room.attendance,
+        {
+          id: `att-${Date.now()}`,
+          name: entry.name.trim(),
+          pronouns: entry.pronouns?.trim() || '',
+          institution: entry.institution?.trim() || '',
+          role: entry.role?.trim() || 'Learner',
+          contact: entry.contact?.trim() || '',
+          color: entry.color || '#0284c7',
+          checkedInAt: new Date().toISOString(),
+        },
+      ],
+    };
+    const saved = await store.save(slug, next);
+    broadcastToRoom(slug, { type: 'room:state', room: saved });
+    return { room: saved };
+  });
+
+  app.post('/api/rooms/:slug/sticky', async (req, reply) => {
+    const { slug } = req.params as { slug: string };
+    const room = store.get(slug);
+    if (!room) return reply.code(404).send({ error: 'ROOM_NOT_FOUND', message: 'Room not found.' });
+    const body = (req.body ?? {}) as {
+      id: string;
+      name: string;
+      color: string;
+      role: UserRole;
+      sticky: StickyStatus;
+      stickyNote?: string;
+    };
+    const exists = room.participants.some((p) => p.id === body.id);
+    const participants: Participant[] = exists
+      ? room.participants.map((p) =>
+          p.id === body.id ? { ...p, sticky: body.sticky, stickyNote: body.stickyNote, online: true } : p
+        )
+      : [
+          ...room.participants,
+          {
+            id: body.id || `p-${Date.now()}`,
+            name: body.name || 'Guest',
+            role: body.role || 'collaborator',
+            color: body.color || '#059669',
+            sticky: body.sticky || 'green',
+            stickyNote: body.stickyNote,
+            online: true,
+            joinedAt: new Date().toISOString(),
+          },
+        ];
+    const saved = await store.save(slug, { ...room, participants });
+    broadcastToRoom(slug, { type: 'room:state', room: saved });
+    return { room: saved };
+  });
+
+  app.post('/api/rooms/:slug/invites', async (req, reply) => {
+    const { slug } = req.params as { slug: string };
+    const room = store.get(slug);
+    if (!room) return reply.code(404).send({ error: 'ROOM_NOT_FOUND', message: 'Room not found.' });
+    const body = (req.body ?? {}) as { role?: UserRole; createdBy?: string; maxUses?: number };
+    const invite = store.createInvite(slug, body.role ?? 'collaborator', body.createdBy ?? 'Host', body.maxUses ?? 50);
+    return reply.code(201).send({ invite });
+  });
+
+  app.get('/api/rooms/:slug/invites', async (req) => {
+    const { slug } = req.params as { slug: string };
+    return { invites: store.listInvitesForRoom(slug) };
+  });
+
+  app.get('/api/invites/resolve/:code', async (req, reply) => {
+    const { code } = req.params as { code: string };
+    const invite = store.resolveInvite(code);
+    if (!invite) {
+      return reply.code(404).send({
+        error: 'INVITE_INVALID',
+        message: 'That join code or invite token is invalid or has expired. Ask your instructor for a fresh invite.',
+      });
+    }
+    return { invite };
+  });
+
+  app.get('/api/rooms/:slug/export', async (req, reply) => {
+    const { slug } = req.params as { slug: string };
+    const { format = 'markdown' } = req.query as { format?: string };
+    const room = store.get(slug);
+    if (!room) return reply.code(404).send({ error: 'ROOM_NOT_FOUND', message: 'Room not found.' });
+
+    if (format === 'ipynb') {
+      const nb = {
+        nbformat: 4,
+        nbformat_minor: 5,
+        metadata: {
+          kernelspec: { display_name: 'Python 3 (WASM)', language: 'python', name: 'python3' },
+          elearningpad_room: room.slug,
+        },
+        cells: room.notebookCells.map((cell) => ({
+          cell_type: cell.type === 'markdown' ? 'markdown' : 'code',
+          metadata: { cell_runtime: cell.type, title: cell.title },
+          source: cell.code.split('\n').map((l, i, arr) => (i < arr.length - 1 ? `${l}\n` : l)),
+          outputs: cell.lastOutput
+            ? [{ output_type: 'stream', name: 'stdout', text: [cell.lastOutput] }]
+            : [],
+          execution_count: null,
+        })),
+      };
+      reply.header('Content-Type', 'application/x-ipynb+json');
+      reply.header('Content-Disposition', `attachment; filename="${room.slug}.ipynb"`);
+      return nb;
+    }
+
+    const mdLines = [
+      `# ${room.title}`,
+      `> ${room.subtitle}`,
+      '',
+      '## Attendance Roster',
+      ...room.attendance.map((a) => `- **${a.name}** (${a.pronouns || 'n/a'}) — ${a.institution} [${a.role}]`),
+      '',
+      '## Collaborative Pad',
+      ...room.lines.map((l) => `[L${l.lineNumber}] (${l.authorName}) ${l.text}`),
+      '',
+      '## Exercise Responses & Tutor Reviews',
+      ...room.exercises.flatMap((ex) => [
+        `### ${ex.title}`,
+        ...ex.responses.map(
+          (r) => `- **${r.authorName}** [${r.reviewStatus ?? 'pending'}]: ${r.content}${r.reviewNote ? ` (Review: ${r.reviewNote})` : ''}`
+        ),
+      ]),
+    ];
+    reply.header('Content-Type', 'text/markdown; charset=utf-8');
+    reply.header('Content-Disposition', `attachment; filename="${room.slug}.md"`);
+    return mdLines.join('\n');
+  });
+
+  app.post('/api/assistant/run', async (req) => {
+    const body = (req.body ?? {}) as AssistantRequest & { roomSlug?: string };
+    const room = body.roomSlug ? store.get(body.roomSlug) : undefined;
+    return handleAssistantRequest(body, Boolean(room?.localOnlyAssistant));
+  });
+
+  app.get('/ws/:slug', { websocket: true }, (socket, req) => {
+    const { slug } = req.params as { slug: string };
+    const peers = getRoomPeers(slug);
+    const meta: RoomSocketMeta = { socket };
+    peers.add(meta);
+
+    const existing = store.get(slug);
+    if (existing) {
+      socket.send(JSON.stringify({ type: 'room:state', room: existing }));
+    }
+
+    socket.on('message', async (raw: unknown) => {
+      try {
+        const msg = JSON.parse(String(raw)) as Record<string, unknown>;
+        const type = String(msg.type ?? '');
+
+        if (type === 'room:update' && msg.room) {
+          const saved = await store.save(slug, msg.room as RoomState);
+          broadcastToRoom(slug, { type: 'room:state', room: saved }, socket);
+          return;
+        }
+
+        if (type === 'presence:join' && msg.participant) {
+          const room = store.get(slug);
+          if (room) {
+            const p = msg.participant as Partial<Participant>;
+            const id = p.id || `p-${Date.now()}`;
+            const exists = room.participants.some((x) => x.id === id);
+            const participants = exists
+              ? room.participants.map((x) => (x.id === id ? { ...x, ...p, online: true } : x))
+              : [
+                  ...room.participants,
+                  {
+                    id,
+                    name: p.name || 'Guest',
+                    pronouns: p.pronouns || '',
+                    institution: p.institution || '',
+                    role: p.role || 'collaborator',
+                    color: p.color || '#0284c7',
+                    sticky: p.sticky || 'green',
+                    online: true,
+                    joinedAt: new Date().toISOString(),
+                  },
+                ];
+            const saved = await store.save(slug, { ...room, participants });
+            broadcastToRoom(slug, { type: 'room:state', room: saved });
+          }
+          return;
+        }
+
+        if (type === 'signal:join') {
+          meta.peerId = String(msg.peerId ?? '');
+          meta.displayName = String(msg.displayName ?? 'Peer');
+          meta.media = (msg.media as { audio: boolean; video: boolean; screen: boolean }) ?? {
+            audio: false,
+            video: false,
+            screen: false,
+          };
+          const activePeers = Array.from(peers)
+            .filter((p) => p.peerId && p.peerId !== meta.peerId)
+            .map((p) => ({
+              peerId: p.peerId!,
+              displayName: p.displayName ?? 'Peer',
+              media: p.media ?? { audio: false, video: false, screen: false },
+            }));
+          socket.send(JSON.stringify({ type: 'signal:peers', roomSlug: slug, peers: activePeers }));
+          broadcastToRoom(slug, msg, socket);
+          return;
+        }
+
+        if (type === 'signal:media-state') {
+          if (msg.media) {
+            meta.media = msg.media as { audio: boolean; video: boolean; screen: boolean };
+          }
+          broadcastToRoom(slug, msg, socket);
+          return;
+        }
+
+        if (type === 'signal:offer' || type === 'signal:answer' || type === 'signal:ice') {
+          const targetPeerId = String(msg.to ?? '');
+          for (const p of peers) {
+            if (p.peerId === targetPeerId && p.socket.readyState === 1) {
+              p.socket.send(JSON.stringify(msg));
+            }
+          }
+          return;
+        }
+
+        if (type === 'signal:leave') {
+          meta.peerId = undefined;
+          broadcastToRoom(slug, msg, socket);
+        }
+      } catch {
+        // Ignore invalid WS messages
+      }
+    });
+
+    socket.on('close', () => {
+      if (meta.peerId) {
+        broadcastToRoom(slug, { type: 'signal:leave', roomSlug: slug, peerId: meta.peerId }, socket);
+      }
+      peers.delete(meta);
+    });
+  });
+
+  const webDistDir = path.resolve(dirname, '../../web/dist');
+  const mimeTypes: Record<string, string> = {
+    '.html': 'text/html; charset=utf-8',
+    '.js': 'application/javascript; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.svg': 'image/svg+xml',
+    '.png': 'image/png',
+    '.json': 'application/json; charset=utf-8',
+    '.webmanifest': 'application/manifest+json; charset=utf-8',
+    '.ico': 'image/x-icon',
+  };
+
+  app.setNotFoundHandler(async (req, reply) => {
+    const urlPath = req.url.split('?')[0];
+    if (urlPath.startsWith('/api/') || urlPath.startsWith('/ws/')) {
+      return reply.code(404).send({ error: 'NOT_FOUND', message: `Endpoint ${urlPath} not found.` });
+    }
+
+    const safeRel = path.normalize(urlPath).replace(/^(\.\.[/\\])+/, '').replace(/^[/\\]+/, '');
+    if (safeRel && safeRel !== '.' && path.extname(safeRel)) {
+      const assetPath = path.join(webDistDir, safeRel);
+      if (assetPath.startsWith(webDistDir)) {
+        try {
+          const data = await fs.readFile(assetPath);
+          const ext = path.extname(assetPath).toLowerCase();
+          reply.header('Content-Type', mimeTypes[ext] ?? 'application/octet-stream');
+          return reply.code(200).send(data);
+        } catch {
+          // Fall through to 404 HTML
+        }
+      }
+    }
+
+    const isKnownRoute = urlPath === '/' || urlPath === '/sdk' || /^\/room\/[^/]+$/.test(urlPath);
+    try {
+      const indexHtml = await fs.readFile(path.join(webDistDir, 'index.html'), 'utf8');
+      reply.header('Content-Type', 'text/html; charset=utf-8');
+      return reply.code(isKnownRoute ? 200 : 404).send(indexHtml);
+    } catch {
+      return reply.code(404).send({ error: 'NOT_FOUND', message: 'Web build not found. Run pnpm build first.' });
+    }
+  });
+
+  return app;
+}
+
+const isDirectRun = process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
+if (isDirectRun) {
+  const port = Number(process.env.PORT ?? 4100);
+  const host = process.env.HOST ?? '127.0.0.1';
+  const app = await createServer();
+  await app.listen({ port, host });
+  process.stdout.write(`E-learningPad Sync & WebRTC Signaling Server listening on http://${host}:${port}\n`);
+}

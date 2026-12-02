@@ -1,0 +1,40 @@
+{
+  "name": "AETHERPad — Collaborative Learning & Engineering Studio",
+  "short_name": "AETHERPad",
+  "description": "Real-time collaborative pad, freehand blackboard, Python/SQL/DevOps lab, tutor reviewers, voice STT/TTS accessibility, movable PiP recording, and WebRTC.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#4f46e5",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Live Cohort Workshop",
+      "short_name": "Workshop",
+      "url": "/room/cohort-lab-01"
+    },
+    {
+      "name": "SDK & Embed Playground",
+      "short_name": "SDK",
+      "url": "/sdk"
+    }
+  ],
+  "share_target": {
+    "action": "/room/cohort-lab-01",
+    "method": "GET",
+    "enctype": "application/x-www-form-urlencoded",
+    "params": {
+      "title": "sharedTitle",
+      "text": "sharedText",
+      "url": "sharedUrl"
+    }
+  }
+}

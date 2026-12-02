@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      try {
+        var saved = localStorage.getItem('color-scheme');
+        document.querySelector('meta[name="color-scheme"]').content = saved || 'light dark';
+      } catch (e) {}
+    </script>
+    <title>AETHERPad — Collaborative Pad, Blackboard, Code Lab &amp; Live Studio</title>
+    <meta
+      name="description"
+      content="Real-time collaborative document pad with drag-and-drop grouping, freehand blackboard, Python/SQL/DevOps code lab, tutor reviewers, voice STT/TTS/STS accessibility, movable PiP camera &amp; screen recording, WebRTC, PWA, and SDK."
+    />
+    <meta name="theme-color" content="#4f46e5" />
+    <meta property="og:title" content="AETHERPad — Collaborative Pad, Blackboard, Code Lab &amp; Live Studio" />
+    <meta
+      property="og:description"
+      content="Real-time collaborative pad, freehand blackboard, in-browser Python/SQL/DevOps workbench, tutor reviewers, voice STT/TTS, movable PiP recording, WebRTC, PWA, and SDK."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:image" content="/og-card.svg" />
+    <meta property="og:image:alt" content="AETHERPad collaborative studio preview" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/favicon.svg" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

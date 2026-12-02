@@ -5,22 +5,27 @@ import {
   Code2,
   Download,
   GraduationCap,
+  LogOut,
   PenTool,
   PictureInPicture2,
   Plug,
   Plus,
   Radio,
+  RotateCcw,
   Sparkles,
   SunMoon,
   Users,
 } from 'lucide-react';
-import { ROOM_TEMPLATES, type RoomTemplateId } from '@elearningpad/shared';
+import { ROLE_PERMISSIONS, ROOM_TEMPLATES, type RoomTemplateId } from '@elearningpad/shared';
 import { createElearningPadClient } from '@elearningpad/sdk';
+import { useAuth } from '../lib/auth';
+import { UserAvatar } from '../components/UserAvatar';
 import { toggleQuickColorScheme } from '../lib/theme';
 
 interface HomePageProps {
   onNavigate: (path: string) => void;
   onAnnounce: (msg: string) => void;
+  onReplaySplash?: () => void;
 }
 
 interface RoomListItem {
@@ -32,8 +37,12 @@ interface RoomListItem {
   participantCount: number;
 }
 
-export function HomePage({ onNavigate, onAnnounce }: HomePageProps) {
-  const client = useMemo(() => createElearningPadClient({ serverUrl: window.location.origin }), []);
+export function HomePage({ onNavigate, onAnnounce, onReplaySplash }: HomePageProps) {
+  const { session, user, logout } = useAuth();
+  const client = useMemo(
+    () => createElearningPadClient({ serverUrl: window.location.origin, token: session?.token }),
+    [session?.token]
+  );
   const [rooms, setRooms] = useState<RoomListItem[]>([]);
   const [joinCode, setJoinCode] = useState('');
   const [joinError, setJoinError] = useState('');
@@ -128,9 +137,33 @@ export function HomePage({ onNavigate, onAnnounce }: HomePageProps) {
                 <Download size={14} aria-hidden="true" /> Install App
               </button>
             )}
+            {onReplaySplash && (
+              <button type="button" className="btn btn-icon btn-sm btn-ghost" onClick={onReplaySplash} aria-label="Replay AETHERPad splash screen" title="Replay splash screen">
+                <RotateCcw size={15} aria-hidden="true" />
+              </button>
+            )}
             <button type="button" className="btn btn-icon btn-sm" onClick={() => toggleQuickColorScheme()} aria-label="Toggle light and dark theme">
               <SunMoon size={16} aria-hidden="true" />
             </button>
+            {user && (
+              <>
+                <div className="user-session-chip" title={`${user.name} (${ROLE_PERMISSIONS[user.role].label})`}>
+                  <UserAvatar name={user.name} color={user.color} avatarUrl={user.avatarUrl} size={24} online />
+                  <span>{user.name}</span>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={async () => {
+                    await logout();
+                    onAnnounce('Signed out of AETHERPad.');
+                    onNavigate('/login');
+                  }}
+                >
+                  <LogOut size={14} aria-hidden="true" /> Sign out
+                </button>
+              </>
+            )}
           </nav>
         </div>
       </header>
@@ -140,7 +173,10 @@ export function HomePage({ onNavigate, onAnnounce }: HomePageProps) {
           <div className="hero-grid">
             <div>
               <span className="badge badge-accent">
-                <Sparkles size={13} aria-hidden="true" /> Interactive Learning, Research &amp; Engineering Platform
+                <Sparkles size={13} aria-hidden="true" />{' '}
+                {user
+                  ? `Welcome, ${user.name} • ${ROLE_PERMISSIONS[user.role].label}${user.isGuest ? ' (Guest)' : ''}`
+                  : 'Interactive Learning, Research & Engineering Platform'}
               </span>
               <h1>Collaborative Pad, Freehand Blackboard, Code Lab &amp; Live PiP Studio.</h1>
               <p className="hero-lead">

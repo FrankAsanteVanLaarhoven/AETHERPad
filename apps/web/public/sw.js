@@ -1,4 +1,4 @@
-const CACHE_NAME = 'aetherpad-pwa-v2';
+const CACHE_NAME = 'aetherpad-pwa-v3';
 const APP_SHELL = ['/', '/favicon.svg', '/manifest.webmanifest', '/og-card.svg'];
 
 self.addEventListener('install', (event) => {

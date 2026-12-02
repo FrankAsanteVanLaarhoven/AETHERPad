@@ -356,6 +356,65 @@ export const AUTHOR_PALETTE = [
   '#9333ea',
 ] as const;
 
+export interface AuthUser {
+  id: string;
+  name: string;
+  email: string;
+  role: UserRole;
+  pronouns?: string;
+  institution?: string;
+  color: string;
+  avatarUrl: string;
+  isGuest?: boolean;
+  createdAt: string;
+}
+
+export interface AuthSession {
+  token: string;
+  user: AuthUser;
+  issuedAt: string;
+  expiresAt: string;
+  offline?: boolean;
+}
+
+export interface LoginRequest {
+  email: string;
+  password: string;
+  rememberMe?: boolean;
+}
+
+export interface RegisterRequest {
+  name: string;
+  email: string;
+  password: string;
+  role?: UserRole;
+  institution?: string;
+  pronouns?: string;
+}
+
+export interface GuestLoginRequest {
+  name: string;
+  role?: UserRole;
+  joinCode?: string;
+}
+
+export interface PasswordResetRequest {
+  email: string;
+}
+
+export interface PasswordResetConfirmRequest {
+  email: string;
+  resetCode: string;
+  newPassword: string;
+}
+
+export interface AuthResponse {
+  token: string;
+  user: AuthUser;
+  issuedAt: string;
+  expiresAt: string;
+}
+
 export const ROLE_PERMISSIONS: Record<
   UserRole,
   {

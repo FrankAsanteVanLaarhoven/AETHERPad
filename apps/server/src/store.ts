@@ -25,7 +25,7 @@ export class RoomStore {
     try {
       const files = await fs.readdir(this.dataDir);
       for (const file of files) {
-        if (!file.endsWith('.json')) continue;
+        if (!file.endsWith('.json') || file === 'users.json') continue;
         const raw = await fs.readFile(path.join(this.dataDir, file), 'utf8');
         const parsed = JSON.parse(raw) as RoomState;
         if (parsed && parsed.slug) {

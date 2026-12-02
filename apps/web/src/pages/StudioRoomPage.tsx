@@ -12,6 +12,7 @@ import {
   Globe,
   GraduationCap,
   Kanban,
+  LogOut,
   MessageSquare,
   Monitor,
   PanelRight,
@@ -57,6 +58,7 @@ import { LiveMediaPiPStudio, type RecordingClip } from '../features/media/LiveMe
 import { ModalDialog } from '../components/ModalDialog';
 import { UserAvatar } from '../components/UserAvatar';
 import { ViewErrorBoundary } from '../components/ViewErrorBoundary';
+import { useAuth } from '../lib/auth';
 import {
   getReadableFontEnabled,
   getStoredColorScheme,
@@ -81,10 +83,12 @@ interface StudioRoomPageProps {
 type SplitPaneOption = 'pad' | 'ide' | 'canvas' | 'tutor' | 'pm' | 'connect';
 
 export function StudioRoomPage({ slug, onNavigate, onAnnounce }: StudioRoomPageProps) {
+  const { session, user: authUser, logout, updateUserProfile } = useAuth();
   const params = new URLSearchParams(window.location.search);
   const isEmbed = params.get('embed') === '1';
   const initialMode = (params.get('mode') as WorkspaceMode | null) ?? 'pad';
-  const initialRole = (params.get('role') as UserRole | null) ?? 'host';
+  const queryRole = params.get('role') as UserRole | null;
+  const initialRole = queryRole ?? authUser?.role ?? 'host';
 
   const [room, setRoom] = useState<RoomState | null>(null);
   const [loading, setLoading] = useState(true);
@@ -129,19 +133,22 @@ export function StudioRoomPage({ slug, onNavigate, onAnnounce }: StudioRoomPageP
   const [readableFont, setReadableFont] = useState<boolean>(getReadableFontEnabled);
 
   const [currentUser, setCurrentUser] = useState<Participant>(() => ({
-    id: `u-${Math.random().toString(36).slice(2, 8)}`,
-    name: 'Alex Rivera',
-    pronouns: 'they/them',
-    institution: 'AETHERPad Studio',
+    id: authUser?.id ?? `u-${Math.random().toString(36).slice(2, 8)}`,
+    name: authUser?.name ?? 'Alex Rivera',
+    pronouns: authUser?.pronouns ?? 'they/them',
+    institution: authUser?.institution ?? 'AETHERPad Studio',
     role: initialRole,
-    color: AUTHOR_PALETTE[1],
-    avatarUrl: generateAvatarDataUri('Alex Rivera', AUTHOR_PALETTE[1], 1),
+    color: authUser?.color ?? AUTHOR_PALETTE[1],
+    avatarUrl: authUser?.avatarUrl ?? generateAvatarDataUri(authUser?.name ?? 'Alex Rivera', AUTHOR_PALETTE[1], 1),
     sticky: 'green',
     online: true,
     joinedAt: new Date().toISOString(),
   }));
 
-  const client = useMemo(() => createElearningPadClient({ serverUrl: window.location.origin }), []);
+  const client = useMemo(
+    () => createElearningPadClient({ serverUrl: window.location.origin, token: session?.token }),
+    [session?.token]
+  );
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const uiLangMeta = getLanguageMeta(uiLang);
 
@@ -956,7 +963,10 @@ export function StudioRoomPage({ slug, onNavigate, onAnnounce }: StudioRoomPageP
                   <button
                     key={preset.id}
                     type="button"
-                    onClick={() => setCurrentUser((u) => ({ ...u, avatarUrl: preset.url }))}
+                    onClick={() => {
+                      setCurrentUser((u) => ({ ...u, avatarUrl: preset.url }));
+                      updateUserProfile({ avatarUrl: preset.url });
+                    }}
                     aria-label={`Choose ${preset.label} avatar`}
                     style={{ border: '1px solid var(--border)', borderRadius: '50%', padding: 0, background: 'transparent', cursor: 'pointer' }}
                   >
@@ -970,7 +980,16 @@ export function StudioRoomPage({ slug, onNavigate, onAnnounce }: StudioRoomPageP
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
             <div>
               <label htmlFor="prof-name" style={{ fontSize: '0.8rem', fontWeight: 700 }}>Display Name</label>
-              <input id="prof-name" className="input" value={currentUser.name} onChange={(e) => setCurrentUser((u) => ({ ...u, name: e.target.value }))} />
+              <input
+                id="prof-name"
+                className="input"
+                value={currentUser.name}
+                onChange={(e) => {
+                  const name = e.target.value;
+                  setCurrentUser((u) => ({ ...u, name }));
+                  updateUserProfile({ name });
+                }}
+              />
             </div>
             <div>
               <label htmlFor="prof-role" style={{ fontSize: '0.8rem', fontWeight: 700 }}>Active Workspace Role</label>
@@ -978,7 +997,11 @@ export function StudioRoomPage({ slug, onNavigate, onAnnounce }: StudioRoomPageP
                 id="prof-role"
                 className="select"
                 value={currentUser.role}
-                onChange={(e) => setCurrentUser((u) => ({ ...u, role: e.target.value as UserRole }))}
+                onChange={(e) => {
+                  const role = e.target.value as UserRole;
+                  setCurrentUser((u) => ({ ...u, role }));
+                  updateUserProfile({ role });
+                }}
               >
                 <option value="host">Host / Instructor (Teleprompter Unlocked)</option>
                 <option value="tutor-reviewer">Tutor Reviewer (Teleprompter Unlocked)</option>
@@ -997,7 +1020,10 @@ export function StudioRoomPage({ slug, onNavigate, onAnnounce }: StudioRoomPageP
                 <button
                   key={hex}
                   type="button"
-                  onClick={() => setCurrentUser((u) => ({ ...u, color: hex }))}
+                  onClick={() => {
+                    setCurrentUser((u) => ({ ...u, color: hex }));
+                    updateUserProfile({ color: hex });
+                  }}
                   aria-label={`Select author color ${hex}`}
                   aria-pressed={currentUser.color === hex}
                   style={{
@@ -1058,6 +1084,27 @@ export function StudioRoomPage({ slug, onNavigate, onAnnounce }: StudioRoomPageP
             />
             Enable high-legibility / dyslexia-friendly spacing mode
           </label>
+
+          {authUser && !isEmbed && (
+            <div style={{ borderTop: '1px solid var(--border)', paddingTop: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+                Signed in as <strong>{authUser.email}</strong>
+                {authUser.isGuest ? ' (Guest session)' : ''}
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={async () => {
+                  setSettingsOpen(false);
+                  await logout();
+                  onAnnounce('Signed out of AETHERPad.');
+                  onNavigate('/login');
+                }}
+              >
+                <LogOut size={14} aria-hidden="true" /> Sign out
+              </button>
+            </div>
+          )}
         </div>
       </ModalDialog>
     </div>

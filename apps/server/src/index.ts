@@ -17,6 +17,7 @@ import {
   type UserRole,
 } from '@elearningpad/shared';
 import { RoomStore } from './store.js';
+import { AuthStore } from './auth.js';
 import { handleAssistantRequest } from './assistant-gateway.js';
 
 interface SocketLike {
@@ -40,6 +41,14 @@ export async function createServer(options?: { dataDir?: string }) {
   const dataDir = options?.dataDir ?? path.resolve(dirname, '../data');
   const store = new RoomStore(dataDir);
   await store.init();
+  const authStore = new AuthStore(dataDir);
+  await authStore.init();
+
+  function extractBearerToken(authHeader: string | undefined): string | undefined {
+    if (!authHeader) return undefined;
+    const match = authHeader.match(/^Bearer\s+(.+)$/i);
+    return match ? match[1].trim() : undefined;
+  }
 
   const roomSockets = new Map<string, Set<RoomSocketMeta>>();
 
@@ -67,8 +76,114 @@ export async function createServer(options?: { dataDir?: string }) {
     status: 'ok',
     service: 'elearningpad-sync-server',
     webrtcSignaling: true,
+    authEnabled: true,
     timestamp: new Date().toISOString(),
   }));
+
+  app.post('/api/auth/register', async (req, reply) => {
+    const body = (req.body ?? {}) as {
+      name?: string;
+      email?: string;
+      password?: string;
+      role?: UserRole;
+      institution?: string;
+      pronouns?: string;
+    };
+    const result = await authStore.register({
+      name: body.name ?? '',
+      email: body.email ?? '',
+      password: body.password ?? '',
+      role: body.role,
+      institution: body.institution,
+      pronouns: body.pronouns,
+    });
+    if (!result.ok) {
+      return reply.code(result.status).send({ error: result.error, message: result.message });
+    }
+    return reply.code(201).send(result.session);
+  });
+
+  app.post('/api/auth/login', async (req, reply) => {
+    const body = (req.body ?? {}) as { email?: string; password?: string; rememberMe?: boolean };
+    const result = authStore.login({
+      email: body.email ?? '',
+      password: body.password ?? '',
+      rememberMe: body.rememberMe,
+    });
+    if (!result.ok) {
+      return reply.code(result.status).send({ error: result.error, message: result.message });
+    }
+    return reply.code(200).send(result.session);
+  });
+
+  app.post('/api/auth/guest', async (req, reply) => {
+    const body = (req.body ?? {}) as { name?: string; role?: UserRole; joinCode?: string };
+    let resolvedRole = body.role;
+    let resolvedRoomSlug: string | undefined;
+    if (body.joinCode?.trim()) {
+      const invite = store.resolveInvite(body.joinCode.trim());
+      if (invite) {
+        resolvedRole = invite.role;
+        resolvedRoomSlug = invite.roomSlug;
+      }
+    }
+    const result = authStore.guestLogin({
+      name: body.name ?? '',
+      role: resolvedRole,
+      joinCode: body.joinCode,
+    });
+    if (!result.ok) {
+      return reply.code(result.status).send({ error: result.error, message: result.message });
+    }
+    return reply.code(200).send({
+      ...result.session,
+      ...(resolvedRoomSlug ? { roomSlug: resolvedRoomSlug } : {}),
+    });
+  });
+
+  app.get('/api/auth/me', async (req, reply) => {
+    const token = extractBearerToken(req.headers.authorization);
+    const session = authStore.validateToken(token);
+    if (!session) {
+      return reply.code(401).send({
+        error: 'SESSION_EXPIRED',
+        message: 'Your session has expired or been signed out. Please sign in again.',
+      });
+    }
+    return {
+      user: session.user,
+      issuedAt: session.issuedAt,
+      expiresAt: session.expiresAt,
+    };
+  });
+
+  app.post('/api/auth/logout', async (req) => {
+    const token = extractBearerToken(req.headers.authorization);
+    authStore.revokeToken(token);
+    return { ok: true };
+  });
+
+  app.post('/api/auth/recover', async (req, reply) => {
+    const body = (req.body ?? {}) as { email?: string };
+    const result = authStore.requestPasswordReset(body.email ?? '');
+    if (!result.ok) {
+      return reply.code(result.status).send({ error: result.error, message: result.message });
+    }
+    return { ok: true, message: result.message, ...(result.devResetCode ? { devResetCode: result.devResetCode } : {}) };
+  });
+
+  app.post('/api/auth/reset', async (req, reply) => {
+    const body = (req.body ?? {}) as { email?: string; resetCode?: string; newPassword?: string };
+    const result = await authStore.confirmPasswordReset({
+      email: body.email ?? '',
+      resetCode: body.resetCode ?? '',
+      newPassword: body.newPassword ?? '',
+    });
+    if (!result.ok) {
+      return reply.code(result.status).send({ error: result.error, message: result.message });
+    }
+    return reply.code(200).send(result.session);
+  });
 
   app.get('/api/templates', async () => ({ templates: ROOM_TEMPLATES }));
 
@@ -520,7 +635,7 @@ export async function createServer(options?: { dataDir?: string }) {
       }
     }
 
-    const isKnownRoute = urlPath === '/' || urlPath === '/sdk' || /^\/room\/[^/]+$/.test(urlPath);
+    const isKnownRoute = urlPath === '/' || urlPath === '/login' || urlPath === '/sdk' || /^\/room\/[^/]+$/.test(urlPath);
     try {
       const indexHtml = await fs.readFile(path.join(webDistDir, 'index.html'), 'utf8');
       reply.header('Content-Type', 'text/html; charset=utf-8');

@@ -2,13 +2,32 @@ import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { HomePage } from './pages/HomePage';
 import { StudioRoomPage } from './pages/StudioRoomPage';
 import { NotFoundPage } from './pages/NotFoundPage';
+import { LoginPage } from './pages/LoginPage';
+import { SplashScreen } from './components/SplashScreen';
+import { AuthProvider, useAuth } from './lib/auth';
 import { getReadableFontEnabled, setColorSchemePreference, setReadableFontEnabled } from './lib/theme';
 
 const SDKPlaygroundPage = lazy(() => import('./features/sdk/SDKPlaygroundPage'));
+const SPLASH_SEEN_KEY = 'aetherpad-splash-seen';
 
-export function App() {
-  const [locationPath, setLocationPath] = useState(() => `${window.location.pathname}${window.location.search}${window.location.hash}`);
+function shouldShowInitialSplash(): boolean {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('embed') === '1') return false;
+    if (params.get('splash') === '1') return true;
+    return sessionStorage.getItem(SPLASH_SEEN_KEY) !== '1';
+  } catch {
+    return true;
+  }
+}
+
+function AppRouter() {
+  const { user, checkingSession } = useAuth();
+  const [locationPath, setLocationPath] = useState(
+    () => `${window.location.pathname}${window.location.search}${window.location.hash}`
+  );
   const [liveAnnouncement, setLiveAnnouncement] = useState('');
+  const [showSplash, setShowSplash] = useState<boolean>(() => shouldShowInitialSplash());
 
   useEffect(() => {
     setReadableFontEnabled(getReadableFontEnabled());
@@ -41,8 +60,27 @@ export function App() {
     setTimeout(() => setLiveAnnouncement(msg), 30);
   }, []);
 
+  const handleSplashComplete = useCallback(() => {
+    try {
+      sessionStorage.setItem(SPLASH_SEEN_KEY, '1');
+    } catch {
+      // Ignore storage errors
+    }
+    setShowSplash(false);
+  }, []);
+
+  const handleReplaySplash = useCallback(() => {
+    setShowSplash(true);
+  }, []);
+
   const pathname = window.location.pathname;
+  const searchParams = new URLSearchParams(window.location.search);
+  const isEmbed = searchParams.get('embed') === '1';
   const roomMatch = pathname.match(/^\/room\/([^/]+)$/);
+  const isKnownRoute = pathname === '/' || pathname === '/login' || pathname === '/sdk' || Boolean(roomMatch);
+  const explicitNext = searchParams.get('next') ?? undefined;
+
+  const requiresAuth = !user && !isEmbed && isKnownRoute && pathname !== '/login';
 
   return (
     <>
@@ -54,8 +92,27 @@ export function App() {
         {liveAnnouncement}
       </div>
 
-      {pathname === '/' ? (
-        <HomePage key={locationPath} onNavigate={navigate} onAnnounce={announce} />
+      {showSplash && (
+        <SplashScreen ready={!checkingSession} onComplete={handleSplashComplete} />
+      )}
+
+      {!isKnownRoute ? (
+        <NotFoundPage pathname={pathname} onNavigate={navigate} />
+      ) : pathname === '/login' || requiresAuth ? (
+        <LoginPage
+          key={pathname === '/login' ? locationPath : `gate-${locationPath}`}
+          onNavigate={navigate}
+          onAnnounce={announce}
+          onReplaySplash={handleReplaySplash}
+          nextPath={pathname === '/login' ? explicitNext : locationPath}
+        />
+      ) : pathname === '/' ? (
+        <HomePage
+          key={locationPath}
+          onNavigate={navigate}
+          onAnnounce={announce}
+          onReplaySplash={handleReplaySplash}
+        />
       ) : pathname === '/sdk' ? (
         <Suspense
           fallback={
@@ -78,5 +135,13 @@ export function App() {
         <NotFoundPage pathname={pathname} onNavigate={navigate} />
       )}
     </>
+  );
+}
+
+export function App() {
+  return (
+    <AuthProvider>
+      <AppRouter />
+    </AuthProvider>
   );
 }

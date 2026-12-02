@@ -2,8 +2,14 @@ import type {
   AssistantRequest,
   AssistantResponse,
   AttendanceEntry,
+  AuthResponse,
+  AuthUser,
+  GuestLoginRequest,
   InviteRecord,
+  LoginRequest,
   Participant,
+  PasswordResetConfirmRequest,
+  RegisterRequest,
   RoomState,
   RoomTemplateId,
   StickyStatus,
@@ -36,6 +42,112 @@ export class ElearningPadClient {
   constructor(options: ElearningPadClientOptions) {
     this.serverUrl = options.serverUrl.replace(/\/$/, '');
     this.token = options.token;
+  }
+
+  setToken(token?: string): void {
+    this.token = token;
+  }
+
+  private async parseErrorMessage(res: Response, fallback: string): Promise<string> {
+    try {
+      const data = (await res.json()) as { message?: string };
+      if (data && typeof data.message === 'string' && data.message.trim()) {
+        return data.message;
+      }
+    } catch {
+      // Non-JSON error body
+    }
+    return fallback;
+  }
+
+  async login(input: LoginRequest): Promise<AuthResponse> {
+    const res = await fetch(`${this.serverUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: this.headers(),
+      body: JSON.stringify(input),
+    });
+    if (!res.ok) {
+      throw new Error(await this.parseErrorMessage(res, `Sign in failed (${res.status})`));
+    }
+    const data = (await res.json()) as AuthResponse;
+    this.token = data.token;
+    return data;
+  }
+
+  async register(input: RegisterRequest): Promise<AuthResponse> {
+    const res = await fetch(`${this.serverUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: this.headers(),
+      body: JSON.stringify(input),
+    });
+    if (!res.ok) {
+      throw new Error(await this.parseErrorMessage(res, `Account creation failed (${res.status})`));
+    }
+    const data = (await res.json()) as AuthResponse;
+    this.token = data.token;
+    return data;
+  }
+
+  async guestLogin(input: GuestLoginRequest): Promise<AuthResponse & { roomSlug?: string }> {
+    const res = await fetch(`${this.serverUrl}/api/auth/guest`, {
+      method: 'POST',
+      headers: this.headers(),
+      body: JSON.stringify(input),
+    });
+    if (!res.ok) {
+      throw new Error(await this.parseErrorMessage(res, `Guest sign in failed (${res.status})`));
+    }
+    const data = (await res.json()) as AuthResponse & { roomSlug?: string };
+    this.token = data.token;
+    return data;
+  }
+
+  async getSession(): Promise<{ user: AuthUser; issuedAt: string; expiresAt: string }> {
+    const res = await fetch(`${this.serverUrl}/api/auth/me`, {
+      headers: this.headers(),
+    });
+    if (!res.ok) {
+      throw new Error(await this.parseErrorMessage(res, `Session expired (${res.status})`));
+    }
+    return (await res.json()) as { user: AuthUser; issuedAt: string; expiresAt: string };
+  }
+
+  async logout(): Promise<void> {
+    try {
+      await fetch(`${this.serverUrl}/api/auth/logout`, {
+        method: 'POST',
+        headers: this.headers(),
+        body: JSON.stringify({}),
+      });
+    } finally {
+      this.token = undefined;
+    }
+  }
+
+  async requestPasswordReset(email: string): Promise<{ ok: boolean; message: string; devResetCode?: string }> {
+    const res = await fetch(`${this.serverUrl}/api/auth/recover`, {
+      method: 'POST',
+      headers: this.headers(),
+      body: JSON.stringify({ email }),
+    });
+    if (!res.ok) {
+      throw new Error(await this.parseErrorMessage(res, `Password recovery failed (${res.status})`));
+    }
+    return (await res.json()) as { ok: boolean; message: string; devResetCode?: string };
+  }
+
+  async confirmPasswordReset(input: PasswordResetConfirmRequest): Promise<AuthResponse> {
+    const res = await fetch(`${this.serverUrl}/api/auth/reset`, {
+      method: 'POST',
+      headers: this.headers(),
+      body: JSON.stringify(input),
+    });
+    if (!res.ok) {
+      throw new Error(await this.parseErrorMessage(res, `Password reset failed (${res.status})`));
+    }
+    const data = (await res.json()) as AuthResponse;
+    this.token = data.token;
+    return data;
   }
 
   on<K extends keyof ClientEventMap>(event: K, listener: Listener<ClientEventMap[K]>): () => void {
